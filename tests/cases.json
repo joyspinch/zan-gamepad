@@ -1,0 +1,7 @@
+{
+  "gamepad_core": {
+    "arc": true,
+    "out": "tests/conformance/gamepad_core.out",
+    "src": "tests/conformance/gamepad_core.zan"
+  }
+}
