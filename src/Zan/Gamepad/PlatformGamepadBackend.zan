@@ -38,7 +38,7 @@ public class PlatformGamepadBackend : IGamepadBackend {
                     idx = idx + 1;
                 }
             }
-        } catch { }
+        } catch { /* best-effort: ignore optional file/probe read failure */ }
 #endif
         return list;
     }
