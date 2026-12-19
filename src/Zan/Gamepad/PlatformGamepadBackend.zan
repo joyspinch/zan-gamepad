@@ -12,7 +12,7 @@ public class PlatformGamepadBackend : IGamepadBackend {
         return "Windows.XInput";
 #elif MACOS
         return "macOS.GameController";
-#elif LINUX
+#elif LINUX && !ANDROID && !OHOS
         return "Linux.Joydev";
 #else
         return "Unsupported.Gamepad";
@@ -28,7 +28,7 @@ public class PlatformGamepadBackend : IGamepadBackend {
                 list.Add(new GamepadInfo(i, "XInput Controller #" + i.ToString(), true));
             }
         }
-#elif LINUX
+#elif LINUX && !ANDROID && !OHOS
         try {
             List<string> files = Directory.GetFiles("/dev/input");
             int idx = 0;
