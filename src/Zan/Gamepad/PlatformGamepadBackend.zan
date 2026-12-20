@@ -28,6 +28,43 @@ public class PlatformGamepadBackend : IGamepadBackend {
                 list.Add(new GamepadInfo(i, "XInput Controller #" + i.ToString(), true));
             }
         }
+#elif MACOS
+        nint gc = Interop.Load("/System/Library/Frameworks/GameController.framework/GameController");
+        nint objc = Interop.Load("/usr/lib/libobjc.A.dylib");
+        if (gc == (nint)0 || objc == (nint)0) { return list; }
+        nint fnPush = Interop.Symbol(objc, "objc_autoreleasePoolPush");
+        nint fnPop = Interop.Symbol(objc, "objc_autoreleasePoolPop");
+        nint fnGetClass = Interop.Symbol(objc, "objc_getClass");
+        nint fnSel = Interop.Symbol(objc, "sel_registerName");
+        nint fnMsg = Interop.Symbol(objc, "objc_msgSend");
+        if (fnGetClass == (nint)0 || fnSel == (nint)0 || fnMsg == (nint)0) { return list; }
+        nint pool = fnPush != (nint)0 ? NativeMemory.InvokeWithCC<nint>("c", fnPush) : (nint)0;
+        nint cls = PlatformGamepadBackend.MacClass(fnGetClass, "GCController");
+        if (cls != (nint)0) {
+            nint arr = NativeMemory.InvokeWithCC<nint>("c", fnMsg, cls, PlatformGamepadBackend.MacSel(fnSel, "controllers"));
+            if (arr != (nint)0) {
+                long count = NativeMemory.InvokeWithCC<long>("c", fnMsg, arr, PlatformGamepadBackend.MacSel(fnSel, "count"));
+                nint selAt = PlatformGamepadBackend.MacSel(fnSel, "objectAtIndex:");
+                nint selVendor = PlatformGamepadBackend.MacSel(fnSel, "vendorName");
+                nint selUtf8 = PlatformGamepadBackend.MacSel(fnSel, "UTF8String");
+                for (int i = 0; i < (int)count; i = i + 1) {
+                    nint ctrl = NativeMemory.InvokeWithCC<nint>("c", fnMsg, arr, selAt, (long)i);
+                    string name = "GameController #" + i.ToString();
+                    if (ctrl != (nint)0) {
+                        nint nsName = NativeMemory.InvokeWithCC<nint>("c", fnMsg, ctrl, selVendor);
+                        if (nsName != (nint)0) {
+                            nint cstr = NativeMemory.InvokeWithCC<nint>("c", fnMsg, nsName, selUtf8);
+                            if (cstr != (nint)0) {
+                                string? s = Marshal.PtrToStringUtf8(cstr);
+                                if (s != null && s.Length > 0) { name = s; }
+                            }
+                        }
+                    }
+                    list.Add(new GamepadInfo(i, name, true));
+                }
+            }
+        }
+        if (pool != (nint)0 && fnPop != (nint)0) { NativeMemory.InvokeWithCC<int>("c", fnPop, pool); }
 #elif LINUX && !ANDROID && !OHOS
         try {
             List<string> files = Directory.GetFiles("/dev/input");
@@ -46,6 +83,7 @@ public class PlatformGamepadBackend : IGamepadBackend {
     public GamepadState PollState(int index) {
         GamepadState st = new GamepadState();
         st.Index = index;
+        if (index < 0) { return st; }
 #if WINDOWS
         nint xinp = Interop.Load("XInput1_4.dll");
         if (xinp == (nint)0) { return st; }
@@ -66,6 +104,65 @@ public class PlatformGamepadBackend : IGamepadBackend {
             st.RightStickY = GamepadState.ApplyDeadzone((double)Marshal.ReadInt16(buf + 14) / 32767.0);
         }
         NativeMemory.Free(buf);
+#elif MACOS
+        nint gc = Interop.Load("/System/Library/Frameworks/GameController.framework/GameController");
+        nint objc = Interop.Load("/usr/lib/libobjc.A.dylib");
+        if (gc == (nint)0 || objc == (nint)0) { return st; }
+        nint fnPush = Interop.Symbol(objc, "objc_autoreleasePoolPush");
+        nint fnPop = Interop.Symbol(objc, "objc_autoreleasePoolPop");
+        nint fnGetClass = Interop.Symbol(objc, "objc_getClass");
+        nint fnSel = Interop.Symbol(objc, "sel_registerName");
+        nint fnMsg = Interop.Symbol(objc, "objc_msgSend");
+        if (fnGetClass == (nint)0 || fnSel == (nint)0 || fnMsg == (nint)0) { return st; }
+        nint pool = fnPush != (nint)0 ? NativeMemory.InvokeWithCC<nint>("c", fnPush) : (nint)0;
+        nint cls = PlatformGamepadBackend.MacClass(fnGetClass, "GCController");
+        if (cls != (nint)0) {
+            nint arr = NativeMemory.InvokeWithCC<nint>("c", fnMsg, cls, PlatformGamepadBackend.MacSel(fnSel, "controllers"));
+            if (arr != (nint)0) {
+                long count = NativeMemory.InvokeWithCC<long>("c", fnMsg, arr, PlatformGamepadBackend.MacSel(fnSel, "count"));
+                if ((long)index < count) {
+                    nint ctrl = NativeMemory.InvokeWithCC<nint>("c", fnMsg, arr, PlatformGamepadBackend.MacSel(fnSel, "objectAtIndex:"), (long)index);
+                    if (ctrl != (nint)0) {
+                        st.Connected = true;
+                        nint ext = NativeMemory.InvokeWithCC<nint>("c", fnMsg, ctrl, PlatformGamepadBackend.MacSel(fnSel, "extendedGamepad"));
+                        if (ext != (nint)0) {
+                            int buttons = 0;
+                            nint dpad = NativeMemory.InvokeWithCC<nint>("c", fnMsg, ext, PlatformGamepadBackend.MacSel(fnSel, "dpad"));
+                            if (dpad != (nint)0) {
+                                if (PlatformGamepadBackend.MacBtnPressed(fnMsg, fnSel, dpad, "up")) { buttons = buttons | GamepadButton.DPadUp; }
+                                if (PlatformGamepadBackend.MacBtnPressed(fnMsg, fnSel, dpad, "down")) { buttons = buttons | GamepadButton.DPadDown; }
+                                if (PlatformGamepadBackend.MacBtnPressed(fnMsg, fnSel, dpad, "left")) { buttons = buttons | GamepadButton.DPadLeft; }
+                                if (PlatformGamepadBackend.MacBtnPressed(fnMsg, fnSel, dpad, "right")) { buttons = buttons | GamepadButton.DPadRight; }
+                            }
+                            if (PlatformGamepadBackend.MacBtnPressed(fnMsg, fnSel, ext, "buttonA")) { buttons = buttons | GamepadButton.South; }
+                            if (PlatformGamepadBackend.MacBtnPressed(fnMsg, fnSel, ext, "buttonB")) { buttons = buttons | GamepadButton.East; }
+                            if (PlatformGamepadBackend.MacBtnPressed(fnMsg, fnSel, ext, "buttonX")) { buttons = buttons | GamepadButton.West; }
+                            if (PlatformGamepadBackend.MacBtnPressed(fnMsg, fnSel, ext, "buttonY")) { buttons = buttons | GamepadButton.North; }
+                            if (PlatformGamepadBackend.MacBtnPressed(fnMsg, fnSel, ext, "leftShoulder")) { buttons = buttons | GamepadButton.LeftShoulder; }
+                            if (PlatformGamepadBackend.MacBtnPressed(fnMsg, fnSel, ext, "rightShoulder")) { buttons = buttons | GamepadButton.RightShoulder; }
+                            if (PlatformGamepadBackend.MacBtnPressed(fnMsg, fnSel, ext, "leftThumbstickButton")) { buttons = buttons | GamepadButton.LeftThumb; }
+                            if (PlatformGamepadBackend.MacBtnPressed(fnMsg, fnSel, ext, "rightThumbstickButton")) { buttons = buttons | GamepadButton.RightThumb; }
+                            if (PlatformGamepadBackend.MacBtnPressed(fnMsg, fnSel, ext, "buttonMenu")) { buttons = buttons | GamepadButton.Start; }
+                            if (PlatformGamepadBackend.MacBtnPressed(fnMsg, fnSel, ext, "buttonOptions")) { buttons = buttons | GamepadButton.Back; }
+                            st.Buttons = buttons;
+                            st.LeftTrigger = PlatformGamepadBackend.MacBtnValue(fnMsg, fnSel, ext, "leftTrigger");
+                            st.RightTrigger = PlatformGamepadBackend.MacBtnValue(fnMsg, fnSel, ext, "rightTrigger");
+                            nint lStick = NativeMemory.InvokeWithCC<nint>("c", fnMsg, ext, PlatformGamepadBackend.MacSel(fnSel, "leftThumbstick"));
+                            if (lStick != (nint)0) {
+                                st.LeftStickX = GamepadState.ApplyDeadzone(PlatformGamepadBackend.MacAxisValue(fnMsg, fnSel, lStick, "xAxis"));
+                                st.LeftStickY = GamepadState.ApplyDeadzone(PlatformGamepadBackend.MacAxisValue(fnMsg, fnSel, lStick, "yAxis"));
+                            }
+                            nint rStick = NativeMemory.InvokeWithCC<nint>("c", fnMsg, ext, PlatformGamepadBackend.MacSel(fnSel, "rightThumbstick"));
+                            if (rStick != (nint)0) {
+                                st.RightStickX = GamepadState.ApplyDeadzone(PlatformGamepadBackend.MacAxisValue(fnMsg, fnSel, rStick, "xAxis"));
+                                st.RightStickY = GamepadState.ApplyDeadzone(PlatformGamepadBackend.MacAxisValue(fnMsg, fnSel, rStick, "yAxis"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (pool != (nint)0 && fnPop != (nint)0) { NativeMemory.InvokeWithCC<int>("c", fnPop, pool); }
 #endif
         return st;
     }
@@ -88,4 +185,40 @@ public class PlatformGamepadBackend : IGamepadBackend {
         return false;
 #endif
     }
+
+#if MACOS
+    private static nint MacClass(nint fnGetClass, string name) {
+        nint p = Marshal.StringToHGlobalUtf8(name);
+        nint c = NativeMemory.InvokeWithCC<nint>("c", fnGetClass, p);
+        Marshal.FreeHGlobal(p);
+        return c;
+    }
+
+    private static nint MacSel(nint fnSel, string name) {
+        nint p = Marshal.StringToHGlobalUtf8(name);
+        nint s = NativeMemory.InvokeWithCC<nint>("c", fnSel, p);
+        Marshal.FreeHGlobal(p);
+        return s;
+    }
+
+    private static bool MacBtnPressed(nint fnMsg, nint fnSel, nint obj, string prop) {
+        nint btn = NativeMemory.InvokeWithCC<nint>("c", fnMsg, obj, PlatformGamepadBackend.MacSel(fnSel, prop));
+        if (btn == (nint)0) { return false; }
+        return (NativeMemory.InvokeWithCC<int>("c", fnMsg, btn, PlatformGamepadBackend.MacSel(fnSel, "isPressed")) & 255) != 0;
+    }
+
+    private static double MacBtnValue(nint fnMsg, nint fnSel, nint obj, string prop) {
+        nint btn = NativeMemory.InvokeWithCC<nint>("c", fnMsg, obj, PlatformGamepadBackend.MacSel(fnSel, prop));
+        if (btn == (nint)0) { return 0.0; }
+        float v = NativeMemory.InvokeWithCC<float>("c", fnMsg, btn, PlatformGamepadBackend.MacSel(fnSel, "value"));
+        return (double)v;
+    }
+
+    private static double MacAxisValue(nint fnMsg, nint fnSel, nint stick, string prop) {
+        nint axis = NativeMemory.InvokeWithCC<nint>("c", fnMsg, stick, PlatformGamepadBackend.MacSel(fnSel, prop));
+        if (axis == (nint)0) { return 0.0; }
+        float v = NativeMemory.InvokeWithCC<float>("c", fnMsg, axis, PlatformGamepadBackend.MacSel(fnSel, "value"));
+        return (double)v;
+    }
+#endif
 }
