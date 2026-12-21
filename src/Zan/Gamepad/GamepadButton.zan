@@ -1,6 +1,17 @@
 namespace Zan.Gamepad;
 
-// 标准手柄按键位掩码（兼容 XInput / Xbox / PlayStation / Switch / Steam Deck 布局）。
+// 模拟轴槽位常量（摇杆范围 -1..1，+X 向右、+Y 向下与屏幕坐标一致；扳机范围 0..1）。
+public class GamepadAxis {
+    public const int LX = 0;
+    public const int LY = 1;
+    public const int RX = 2;
+    public const int RY = 3;
+    public const int LT = 4;
+    public const int RT = 5;
+    public const int Count = 6;
+}
+
+// 标准手柄按键位掩码（按物理位置统一映射 Xbox / PlayStation / Switch / Steam Deck）。
 public class GamepadButton {
     public const int DPadUp = 0x0001;
     public const int DPadDown = 0x0002;
@@ -14,11 +25,23 @@ public class GamepadButton {
     public const int RightShoulder = 0x0200;
     public const int Guide = 0x0400;
     public const int LeftTriggerDigital = 0x0800;
-    public const int South = 0x1000; // A / Cross / Switch B
-    public const int East = 0x2000;  // B / Circle / Switch A
-    public const int West = 0x4000;  // X / Square / Switch Y
-    public const int North = 0x8000; // Y / Triangle / Switch X
+    public const int South = 0x1000; // Xbox A / PS Cross / Switch B
+    public const int East = 0x2000;  // Xbox B / PS Circle / Switch A
+    public const int West = 0x4000;  // Xbox X / PS Square / Switch Y
+    public const int North = 0x8000; // Xbox Y / PS Triangle / Switch X
     public const int RightTriggerDigital = 0x10000;
+
+    // 紧凑位置短名（与全称同值，供游戏帧循环直读）。
+    public const int Up = 0x0001;
+    public const int Down = 0x0002;
+    public const int Left = 0x0004;
+    public const int Right = 0x0008;
+    public const int LS = 0x0040;
+    public const int RS = 0x0080;
+    public const int LB = 0x0100;
+    public const int RB = 0x0200;
+    public const int LT = 0x0800;
+    public const int RT = 0x10000;
 
     public static string NameOf(int buttonMask) {
         if (buttonMask == GamepadButton.South) { return "south"; }

@@ -65,9 +65,9 @@ internal class EvdevSlotDevice {
         int mn = this.absMin[code];
         int mx = this.absMax[code];
         if (code == 0x00) { this.lx = PlatformGamepadBackend.EvdevNormAbs(v, mn, mx, true); }
-        else if (code == 0x01) { this.ly = 0.0 - PlatformGamepadBackend.EvdevNormAbs(v, mn, mx, true); }
+        else if (code == 0x01) { this.ly = PlatformGamepadBackend.EvdevNormAbs(v, mn, mx, true); }
         else if (code == 0x03) { this.rx = PlatformGamepadBackend.EvdevNormAbs(v, mn, mx, true); }
-        else if (code == 0x04) { this.ry = 0.0 - PlatformGamepadBackend.EvdevNormAbs(v, mn, mx, true); }
+        else if (code == 0x04) { this.ry = PlatformGamepadBackend.EvdevNormAbs(v, mn, mx, true); }
         else if (code == 0x02 || code == 0x0A) { this.lt = PlatformGamepadBackend.EvdevNormAbs(v, mn, mx, false); }
         else if (code == 0x05 || code == 0x09) { this.rt = PlatformGamepadBackend.EvdevNormAbs(v, mn, mx, false); }
         else if (code == 0x10) { this.hatX = v < 0 ? -1 : (v > 0 ? 1 : 0); }

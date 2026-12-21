@@ -18,8 +18,8 @@ internal class GamepadObjC {
 }
 #endif
 
-// 跨平台零帧分配原生手柄后端（Windows XInput1_4/9_1_0 句柄缓存 + macOS GCController 选择子预缓存 + Linux/SteamOS evdev/FF_RUMBLE）。
-public partial class PlatformGamepadBackend : IGamepadBackend, IDisposable {
+// 跨平台零帧分配原生手柄后端（零虚接口直接编译期分发：Windows XInput 句柄缓存与空槽节流 + macOS GCController 选择子预缓存与稳定槽位 + Linux/SteamOS evdev/FF_RUMBLE）。
+public partial class PlatformGamepadBackend : IDisposable {
     public const int MaxSlots = 4;
     public double Deadzone = 0.15;
 
@@ -59,12 +59,18 @@ public partial class PlatformGamepadBackend : IGamepadBackend, IDisposable {
         if (this.winProbed) { return this.fnXInputGet != 0; }
         this.winProbed = true;
         this.xinpLib = Interop.Load("XInput1_4.dll");
+        if (this.xinpLib == 0) { this.xinpLib = Interop.Load("XInput1_3.dll"); }
         if (this.xinpLib == 0) { this.xinpLib = Interop.Load("XInput9_1_0.dll"); }
         if (this.xinpLib == 0) { return false; }
         this.fnXInputGet = Interop.Symbol(this.xinpLib, "XInputGetState");
         this.fnXInputSet = Interop.Symbol(this.xinpLib, "XInputSetState");
         this.winBuf = NativeMemory.Alloc(16);
         return this.fnXInputGet != 0;
+    }
+
+    private static double NormThumb(int v) {
+        double d = v < 0 ? ((double)v / 32768.0) : ((double)v / 32767.0);
+        return d < -1.0 ? -1.0 : (d > 1.0 ? 1.0 : d);
     }
 #elif MACOS
     private bool EnsureMac() {
@@ -187,10 +193,15 @@ public partial class PlatformGamepadBackend : IGamepadBackend, IDisposable {
             if (st.LeftTrigger > 0.5) { rawBtns = rawBtns | GamepadButton.LeftTriggerDigital; }
             if (st.RightTrigger > 0.5) { rawBtns = rawBtns | GamepadButton.RightTriggerDigital; }
             st.Buttons = rawBtns;
-            st.LeftStickX = GamepadState.ApplyDeadzone((double)Marshal.ReadInt16(buf + 8) / 32767.0, this.Deadzone);
-            st.LeftStickY = GamepadState.ApplyDeadzone((double)Marshal.ReadInt16(buf + 10) / 32767.0, this.Deadzone);
-            st.RightStickX = GamepadState.ApplyDeadzone((double)Marshal.ReadInt16(buf + 12) / 32767.0, this.Deadzone);
-            st.RightStickY = GamepadState.ApplyDeadzone((double)Marshal.ReadInt16(buf + 14) / 32767.0, this.Deadzone);
+            st.RawLeftStickX = PlatformGamepadBackend.NormThumb(Marshal.ReadInt16(buf + 8));
+            st.RawLeftStickY = 0.0 - PlatformGamepadBackend.NormThumb(Marshal.ReadInt16(buf + 10));
+            st.RawRightStickX = PlatformGamepadBackend.NormThumb(Marshal.ReadInt16(buf + 12));
+            st.RawRightStickY = 0.0 - PlatformGamepadBackend.NormThumb(Marshal.ReadInt16(buf + 14));
+            double lx = 0.0; double ly = 0.0; double rx = 0.0; double ry = 0.0;
+            GamepadState.ApplyRadialDeadzone(st.RawLeftStickX, st.RawLeftStickY, this.Deadzone, out lx, out ly);
+            GamepadState.ApplyRadialDeadzone(st.RawRightStickX, st.RawRightStickY, this.Deadzone, out rx, out ry);
+            st.LeftStickX = lx; st.LeftStickY = ly;
+            st.RightStickX = rx; st.RightStickY = ry;
         }
 #elif MACOS
         if (!this.EnsureMac()) { return st; }
@@ -240,13 +251,19 @@ public partial class PlatformGamepadBackend : IGamepadBackend, IDisposable {
 
                 nint lStick = GamepadObjC.MsgP(ext, this.sLeftStick);
                 if (lStick != 0) {
-                    st.LeftStickX = GamepadState.ApplyDeadzone(this.MacVal(GamepadObjC.MsgP(lStick, this.sXAxis)), this.Deadzone);
-                    st.LeftStickY = GamepadState.ApplyDeadzone(this.MacVal(GamepadObjC.MsgP(lStick, this.sYAxis)), this.Deadzone);
+                    st.RawLeftStickX = this.MacVal(GamepadObjC.MsgP(lStick, this.sXAxis));
+                    st.RawLeftStickY = 0.0 - this.MacVal(GamepadObjC.MsgP(lStick, this.sYAxis));
+                    double lx = 0.0; double ly = 0.0;
+                    GamepadState.ApplyRadialDeadzone(st.RawLeftStickX, st.RawLeftStickY, this.Deadzone, out lx, out ly);
+                    st.LeftStickX = lx; st.LeftStickY = ly;
                 }
                 nint rStick = GamepadObjC.MsgP(ext, this.sRightStick);
                 if (rStick != 0) {
-                    st.RightStickX = GamepadState.ApplyDeadzone(this.MacVal(GamepadObjC.MsgP(rStick, this.sXAxis)), this.Deadzone);
-                    st.RightStickY = GamepadState.ApplyDeadzone(this.MacVal(GamepadObjC.MsgP(rStick, this.sYAxis)), this.Deadzone);
+                    st.RawRightStickX = this.MacVal(GamepadObjC.MsgP(rStick, this.sXAxis));
+                    st.RawRightStickY = 0.0 - this.MacVal(GamepadObjC.MsgP(rStick, this.sYAxis));
+                    double rx = 0.0; double ry = 0.0;
+                    GamepadState.ApplyRadialDeadzone(st.RawRightStickX, st.RawRightStickY, this.Deadzone, out rx, out ry);
+                    st.RightStickX = rx; st.RightStickY = ry;
                 }
                 break;
             }

@@ -1,0 +1,113 @@
+using System;
+using System.Collections.Generic;
+
+namespace Zan.Gamepad;
+
+// 游戏侧零仪式感全局手柄门面（单人/本地多人游戏一跳直达，无需手动持有管理器实例）：
+//   启动: Gamepad.Init();（或无头自测注入 Gamepad.Init(vpad);）
+//   每帧: Gamepad.Update(dt);
+//   读取: Gamepad.Pressed(GamepadButton.South) / Gamepad.NavRepeat(GamepadButton.Up) / Gamepad.LX
+//   退出: Gamepad.Shutdown();
+public class Gamepad {
+    private static GamepadManager mgr = null;
+
+    private static GamepadManager Ensure() {
+        if (Gamepad.mgr == null) {
+            Gamepad.Init();
+        }
+        return Gamepad.mgr;
+    }
+
+    public static bool Init() {
+        string force = Environment.GetEnvironmentVariable("PAD_BACKEND");
+        if (force == null) { force = ""; }
+        Gamepad.Shutdown();
+        if (force == "none") {
+            Gamepad.mgr = new GamepadManager(null, true);
+            return true;
+        }
+        if (force == "virtual") {
+            Gamepad.mgr = new GamepadManager(new VirtualGamepad(), false);
+            return true;
+        }
+        Gamepad.mgr = new GamepadManager(null, false);
+        return true;
+    }
+
+    public static bool Init(VirtualGamepad virtualPad) {
+        Gamepad.Shutdown();
+        Gamepad.mgr = new GamepadManager(virtualPad, virtualPad == null);
+        return virtualPad != null;
+    }
+
+    public static void Update(double dt = 0.0) {
+        Gamepad.Ensure().Update(dt);
+    }
+
+    public static void Shutdown() {
+        if (Gamepad.mgr != null) {
+            Gamepad.mgr.Dispose();
+            Gamepad.mgr = null;
+        }
+    }
+
+    public static GamepadManager Manager { get { return Gamepad.Ensure(); } }
+    public static VirtualGamepad Virtual { get { return Gamepad.Ensure().Virtual; } }
+    public static string BackendName { get { return Gamepad.mgr != null ? Gamepad.mgr.BackendName : "uninitialized"; } }
+    public static bool Connected { get { return Gamepad.Ensure().Connected; } }
+    public static int Count { get { return Gamepad.Ensure().ConnectedCount(); } }
+    public static bool UsingPad { get { return Gamepad.Ensure().UsingPad; } }
+    public static int ActiveLayout { get { return Gamepad.Ensure().ActiveLayout; } }
+
+    public static bool SwapConfirm {
+        get { return Gamepad.Ensure().SwapConfirm; }
+        set { Gamepad.Ensure().SwapConfirm = value; }
+    }
+
+    public static int LayoutOverride {
+        get { return Gamepad.Ensure().LayoutOverride; }
+        set { Gamepad.Ensure().LayoutOverride = value; }
+    }
+
+    public static bool RumbleEnabled {
+        get { return Gamepad.Ensure().RumbleEnabled; }
+        set { Gamepad.Ensure().RumbleEnabled = value; }
+    }
+
+    public static double RumbleScale {
+        get { return Gamepad.Ensure().RumbleScale; }
+        set { Gamepad.Ensure().RumbleScale = value; }
+    }
+
+    public static int ConfirmButton { get { return Gamepad.Ensure().ConfirmButton; } }
+    public static int BackButton { get { return Gamepad.Ensure().BackButton; } }
+
+    public static void NoteKeyboard() { Gamepad.Ensure().NoteKeyboard(); }
+
+    public static GamepadState State(int slot = -1) { return Gamepad.Ensure().State(slot); }
+    public static bool Down(int buttonMask, int slot = -1) { return Gamepad.Ensure().IsDown(buttonMask, slot); }
+    public static bool Pressed(int buttonMask, int slot = -1) { return Gamepad.Ensure().JustPressed(buttonMask, slot); }
+    public static bool Released(int buttonMask, int slot = -1) { return Gamepad.Ensure().JustReleased(buttonMask, slot); }
+
+    public static bool NavDown(int dirMask) { return Gamepad.Ensure().NavDown(dirMask); }
+    public static bool NavPressed(int dirMask) { return Gamepad.Ensure().NavPressed(dirMask); }
+    public static bool NavRepeat(int dirMask) { return Gamepad.Ensure().NavRepeat(dirMask); }
+
+    public static double LX { get { return Gamepad.Ensure().State(-1).LeftStickX; } }
+    public static double LY { get { return Gamepad.Ensure().State(-1).LeftStickY; } }
+    public static double RX { get { return Gamepad.Ensure().State(-1).RightStickX; } }
+    public static double RY { get { return Gamepad.Ensure().State(-1).RightStickY; } }
+    public static double LT { get { return Gamepad.Ensure().State(-1).LeftTrigger; } }
+    public static double RT { get { return Gamepad.Ensure().State(-1).RightTrigger; } }
+
+    public static bool Rumble(double low, double high, double seconds, int slot = -1) {
+        return Gamepad.Ensure().Rumble(low, high, seconds, slot);
+    }
+
+    public static void StopRumble() { Gamepad.Ensure().StopRumble(); }
+
+    public static string Label(int buttonMask) { return GamepadGlyph.Label(Gamepad.ActiveLayout, buttonMask); }
+    public static int Color(int buttonMask) { return GamepadGlyph.Color(Gamepad.ActiveLayout, buttonMask); }
+    public static int TextColor(int buttonMask) { return GamepadGlyph.TextColor(Gamepad.ActiveLayout, buttonMask); }
+    public static string Hint(int buttonMask, string actionText) { return GamepadGlyph.Hint(Gamepad.ActiveLayout, buttonMask, actionText); }
+}

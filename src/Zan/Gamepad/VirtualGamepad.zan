@@ -1,0 +1,174 @@
+using System;
+using System.Collections.Generic;
+
+namespace Zan.Gamepad;
+
+// 纯内存确定性虚拟手柄（直接嵌入 Zan.Gamepad 命名空间，零虚接口抽层，供无头测试、自动巡演 Bot 与录像回放驱动）。
+public class VirtualGamepad {
+    public const int MaxSlots = 4;
+    public double Deadzone = 0.15;
+    public bool RumbleSupported = true;
+
+    private GamepadState[] slots;
+    private double[] leftMotors;
+    private double[] rightMotors;
+    private int rumbleCalls;
+    private double lastLeftMotor;
+    private double lastRightMotor;
+
+    public VirtualGamepad() {
+        this.slots = new GamepadState[VirtualGamepad.MaxSlots];
+        this.leftMotors = new double[VirtualGamepad.MaxSlots];
+        this.rightMotors = new double[VirtualGamepad.MaxSlots];
+        this.rumbleCalls = 0;
+        this.lastLeftMotor = 0.0;
+        this.lastRightMotor = 0.0;
+        for (int i = 0; i < VirtualGamepad.MaxSlots; i = i + 1) {
+            GamepadState s = new GamepadState();
+            s.Index = i;
+            this.slots[i] = s;
+        }
+    }
+
+    public int RumbleCalls { get { return this.rumbleCalls; } }
+    public double LastLeftMotor { get { return this.lastLeftMotor; } }
+    public double LastRightMotor { get { return this.lastRightMotor; } }
+
+    public void Connect(int slot, int layout = GamepadLayout.Xbox, string name = "Virtual Gamepad") {
+        if (slot < 0 || slot >= VirtualGamepad.MaxSlots) { return; }
+        GamepadState s = this.slots[slot];
+        s.Reset(slot);
+        s.Connected = true;
+        s.Layout = layout;
+        s.Name = name != null ? name : "Virtual Gamepad";
+    }
+
+    public void Disconnect(int slot) {
+        if (slot < 0 || slot >= VirtualGamepad.MaxSlots) { return; }
+        this.slots[slot].Reset(slot);
+    }
+
+    public void Press(int slot, int buttonMask) {
+        if (slot < 0 || slot >= VirtualGamepad.MaxSlots) { return; }
+        this.slots[slot].Buttons = this.slots[slot].Buttons | buttonMask;
+    }
+
+    public void Release(int slot, int buttonMask) {
+        if (slot < 0 || slot >= VirtualGamepad.MaxSlots) { return; }
+        this.slots[slot].Buttons = this.slots[slot].Buttons & (~buttonMask);
+    }
+
+    public void Set(int slot, int buttonMask, bool down) {
+        if (down) { this.Press(slot, buttonMask); }
+        else { this.Release(slot, buttonMask); }
+    }
+
+    public void SetAxis(int slot, int axis, double value) {
+        if (slot < 0 || slot >= VirtualGamepad.MaxSlots) { return; }
+        GamepadState s = this.slots[slot];
+        if (axis == GamepadAxis.LX) {
+            s.RawLeftStickX = value;
+            double ox = 0.0; double oy = 0.0;
+            GamepadState.ApplyRadialDeadzone(s.RawLeftStickX, s.RawLeftStickY, this.Deadzone, out ox, out oy);
+            s.LeftStickX = ox; s.LeftStickY = oy;
+        } else if (axis == GamepadAxis.LY) {
+            s.RawLeftStickY = value;
+            double ox = 0.0; double oy = 0.0;
+            GamepadState.ApplyRadialDeadzone(s.RawLeftStickX, s.RawLeftStickY, this.Deadzone, out ox, out oy);
+            s.LeftStickX = ox; s.LeftStickY = oy;
+        } else if (axis == GamepadAxis.RX) {
+            s.RawRightStickX = value;
+            double ox = 0.0; double oy = 0.0;
+            GamepadState.ApplyRadialDeadzone(s.RawRightStickX, s.RawRightStickY, this.Deadzone, out ox, out oy);
+            s.RightStickX = ox; s.RightStickY = oy;
+        } else if (axis == GamepadAxis.RY) {
+            s.RawRightStickY = value;
+            double ox = 0.0; double oy = 0.0;
+            GamepadState.ApplyRadialDeadzone(s.RawRightStickX, s.RawRightStickY, this.Deadzone, out ox, out oy);
+            s.RightStickX = ox; s.RightStickY = oy;
+        } else if (axis == GamepadAxis.LT) {
+            s.LeftTrigger = value < 0.0 ? 0.0 : (value > 1.0 ? 1.0 : value);
+            if (s.LeftTrigger >= 0.5) { s.Buttons = s.Buttons | GamepadButton.LeftTriggerDigital; }
+            else { s.Buttons = s.Buttons & (~GamepadButton.LeftTriggerDigital); }
+        } else if (axis == GamepadAxis.RT) {
+            s.RightTrigger = value < 0.0 ? 0.0 : (value > 1.0 ? 1.0 : value);
+            if (s.RightTrigger >= 0.5) { s.Buttons = s.Buttons | GamepadButton.RightTriggerDigital; }
+            else { s.Buttons = s.Buttons & (~GamepadButton.RightTriggerDigital); }
+        }
+    }
+
+    public void ReleaseAll(int slot) {
+        if (slot < 0 || slot >= VirtualGamepad.MaxSlots) { return; }
+        GamepadState s = this.slots[slot];
+        s.Buttons = 0;
+        s.LeftStickX = 0.0; s.LeftStickY = 0.0;
+        s.RightStickX = 0.0; s.RightStickY = 0.0;
+        s.LeftTrigger = 0.0; s.RightTrigger = 0.0;
+        s.RawLeftStickX = 0.0; s.RawLeftStickY = 0.0;
+        s.RawRightStickX = 0.0; s.RawRightStickY = 0.0;
+    }
+
+    public void SetState(int slot, GamepadState state) {
+        if (slot < 0 || slot >= VirtualGamepad.MaxSlots || state == null) { return; }
+        state.Index = slot;
+        if (state.RawLeftStickX == 0.0 && state.LeftStickX != 0.0) { state.RawLeftStickX = state.LeftStickX; }
+        if (state.RawLeftStickY == 0.0 && state.LeftStickY != 0.0) { state.RawLeftStickY = state.LeftStickY; }
+        if (state.RawRightStickX == 0.0 && state.RightStickX != 0.0) { state.RawRightStickX = state.RightStickX; }
+        if (state.RawRightStickY == 0.0 && state.RightStickY != 0.0) { state.RawRightStickY = state.RightStickY; }
+        this.slots[slot] = state;
+    }
+
+    public GamepadState State(int slot) {
+        if (slot < 0 || slot >= VirtualGamepad.MaxSlots) { return new GamepadState(); }
+        return this.slots[slot];
+    }
+
+    public GamepadState PollState(int slot) {
+        if (slot < 0 || slot >= VirtualGamepad.MaxSlots) {
+            GamepadState empty = new GamepadState();
+            empty.Index = slot;
+            return empty;
+        }
+        GamepadState src = this.slots[slot];
+        GamepadState copy = new GamepadState();
+        copy.Index = slot;
+        copy.Connected = src.Connected;
+        copy.Layout = src.Layout;
+        copy.Name = src.Name;
+        copy.Buttons = src.Buttons;
+        copy.LeftStickX = src.LeftStickX;
+        copy.LeftStickY = src.LeftStickY;
+        copy.RightStickX = src.RightStickX;
+        copy.RightStickY = src.RightStickY;
+        copy.LeftTrigger = src.LeftTrigger;
+        copy.RightTrigger = src.RightTrigger;
+        copy.RawLeftStickX = src.RawLeftStickX;
+        copy.RawLeftStickY = src.RawLeftStickY;
+        copy.RawRightStickX = src.RawRightStickX;
+        copy.RawRightStickY = src.RawRightStickY;
+        return copy;
+    }
+
+    public List<GamepadInfo> ListControllers() {
+        List<GamepadInfo> list = new List<GamepadInfo>();
+        for (int i = 0; i < VirtualGamepad.MaxSlots; i = i + 1) {
+            GamepadState s = this.slots[i];
+            if (s.Connected) {
+                list.Add(new GamepadInfo(i, s.Name.Length > 0 ? s.Name : ("Virtual Pad #" + i.ToString()), true, s.Layout));
+            }
+        }
+        return list;
+    }
+
+    public bool SetVibration(int slot, double leftMotor, double rightMotor) {
+        if (!this.RumbleSupported || slot < 0 || slot >= VirtualGamepad.MaxSlots || !this.slots[slot].Connected) {
+            return false;
+        }
+        this.rumbleCalls = this.rumbleCalls + 1;
+        this.leftMotors[slot] = leftMotor;
+        this.rightMotors[slot] = rightMotor;
+        this.lastLeftMotor = leftMotor;
+        this.lastRightMotor = rightMotor;
+        return true;
+    }
+}

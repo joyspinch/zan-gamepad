@@ -1,0 +1,209 @@
+using System;
+using System.Collections.Generic;
+
+namespace Zan.Gamepad;
+
+// 即时模式 / 混排 UI 二维空间焦点导航器（零 GUI 框架耦合）：
+// 每帧登记可聚焦矩形，自动融合十字键/左摇杆滞回连发（Gamepad.NavRepeat）与键盘方向键，
+// 支持鼠标移动自动隐去焦点框、稳定键跨帧恢复焦点及切屏首帧防连锁误触。
+public class FocusNav {
+    public bool wrap = false;
+    public bool padEnabled = true;
+    public bool visible = false;
+    public int focus = -1;
+
+    private List<double> rx = new List<double>();
+    private List<double> ry = new List<double>();
+    private List<double> rw = new List<double>();
+    private List<double> rh = new List<double>();
+    private List<string> keys = new List<string>();
+    private List<double> px = new List<double>();
+    private List<double> py = new List<double>();
+    private List<double> pw = new List<double>();
+    private List<double> ph = new List<double>();
+    private List<string> pkeys = new List<string>();
+
+    private string focusKey = null;
+    private int pendingFocus = -1;
+    private int moveDir = -1;
+    private bool confirm = false;
+    private bool back = false;
+    private bool kUp = false;
+    private bool kDown = false;
+    private bool kLeft = false;
+    private bool kRight = false;
+    private bool kConfirm = false;
+    private bool kBack = false;
+    private double lastMx = -99999.0;
+    private double lastMy = -99999.0;
+
+    public void FeedKey(int vk) {
+        if (vk == 38) { this.kUp = true; }
+        else if (vk == 40) { this.kDown = true; }
+        else if (vk == 37) { this.kLeft = true; }
+        else if (vk == 39) { this.kRight = true; }
+        else if (vk == 13 || vk == 32) { this.kConfirm = true; }
+        else if (vk == 27) { this.kBack = true; }
+    }
+
+    public void FeedDir(int dir) {
+        if (dir == 0) { this.kUp = true; }
+        else if (dir == 1) { this.kDown = true; }
+        else if (dir == 2) { this.kLeft = true; }
+        else if (dir == 3) { this.kRight = true; }
+    }
+
+    public void FeedConfirm() { this.kConfirm = true; }
+    public void FeedBack() { this.kBack = true; }
+
+    public void Mouse(double mx, double my) {
+        bool moved = this.lastMx > -99990.0 && (Math.Abs(mx - this.lastMx) > 2.0 || Math.Abs(my - this.lastMy) > 2.0);
+        this.lastMx = mx;
+        this.lastMy = my;
+        if (!moved) { return; }
+        this.visible = false;
+        for (int i = 0; i < this.px.Count; i = i + 1) {
+            if (mx >= this.px[i] && mx < this.px[i] + this.pw[i] && my >= this.py[i] && my < this.py[i] + this.ph[i]) {
+                this.focus = i;
+                this.focusKey = this.pkeys[i];
+            }
+        }
+    }
+
+    public void Begin() {
+        List<double> t = this.px; this.px = this.rx; this.rx = t; this.rx.Clear();
+        t = this.py; this.py = this.ry; this.ry = t; this.ry.Clear();
+        t = this.pw; this.pw = this.rw; this.rw = t; this.rw.Clear();
+        t = this.ph; this.ph = this.rh; this.rh = t; this.rh.Clear();
+        List<string> tk = this.pkeys; this.pkeys = this.keys; this.keys = tk; this.keys.Clear();
+
+        int n = this.px.Count;
+        if (this.focusKey != null) {
+            for (int i = 0; i < n; i = i + 1) {
+                if (this.pkeys[i] == this.focusKey) { this.focus = i; break; }
+            }
+        }
+        if (this.pendingFocus >= 0) {
+            if (n > 0) {
+                this.focus = this.pendingFocus < n ? this.pendingFocus : n - 1;
+                this.pendingFocus = -1;
+            } else {
+                this.focus = this.pendingFocus;
+            }
+        } else if (this.focus >= n) {
+            this.focus = n - 1;
+        }
+
+        bool up = this.kUp; bool down = this.kDown; bool left = this.kLeft; bool right = this.kRight;
+        bool ok = this.kConfirm; bool bk = this.kBack;
+        if (this.padEnabled && Gamepad.Connected) {
+            up = up || Gamepad.NavRepeat(GamepadButton.DPadUp);
+            down = down || Gamepad.NavRepeat(GamepadButton.DPadDown);
+            left = left || Gamepad.NavRepeat(GamepadButton.DPadLeft);
+            right = right || Gamepad.NavRepeat(GamepadButton.DPadRight);
+            ok = ok || Gamepad.Pressed(Gamepad.ConfirmButton);
+            bk = bk || Gamepad.Pressed(Gamepad.BackButton);
+        }
+        this.kUp = false; this.kDown = false; this.kLeft = false; this.kRight = false; this.kConfirm = false; this.kBack = false;
+
+        this.moveDir = up ? 0 : (down ? 1 : (left ? 2 : (right ? 3 : -1)));
+        this.confirm = false;
+        this.back = bk;
+        if (this.moveDir >= 0 || ok) {
+            bool wasHidden = !this.visible || this.focus < 0;
+            this.visible = true;
+            if (this.focus < 0 && n > 0) {
+                this.focus = 0;
+            } else if (this.moveDir >= 0 && n > 0) {
+                if (!wasHidden) { this.focus = this.Step(this.focus, this.moveDir); }
+            } else if (ok && this.focus >= 0 && !wasHidden && n > 0) {
+                this.confirm = true;
+            }
+            if (ok && wasHidden && this.focus >= 0) { this.confirm = false; }
+        }
+        if (this.focus >= 0 && this.focus < n) { this.focusKey = this.pkeys[this.focus]; }
+    }
+
+    public int Item(double x, double y, double w, double h) {
+        return this.Item(null, x, y, w, h);
+    }
+
+    public int Item(string key, double x, double y, double w, double h) {
+        int id = this.rx.Count;
+        this.rx.Add(x); this.ry.Add(y); this.rw.Add(w); this.rh.Add(h);
+        this.keys.Add(key == null ? ("#" + Convert.ToString(id)) : key);
+        return id;
+    }
+
+    public bool Focused(int id) { return this.focus == id && id >= 0; }
+    public bool ShowFocus(int id) { return this.visible && this.focus == id && id >= 0; }
+    public bool Activated(int id) { return this.confirm && this.focus == id && id >= 0; }
+    public bool Back() { return this.back; }
+    public int Moved() { return this.moveDir; }
+
+    public void SetFocus(int id) {
+        this.focus = id;
+        this.focusKey = null;
+        this.pendingFocus = (this.px.Count == 0 && id >= 0) ? id : -1;
+    }
+
+    public void SetFocusKey(string key) {
+        this.focusKey = key;
+        this.pendingFocus = -1;
+    }
+
+    public void Reset() {
+        this.confirm = false; this.back = false; this.moveDir = -1;
+        this.kUp = false; this.kDown = false; this.kLeft = false; this.kRight = false; this.kConfirm = false; this.kBack = false;
+        this.focus = -1; this.focusKey = null; this.pendingFocus = -1;
+        this.px.Clear(); this.py.Clear(); this.pw.Clear(); this.ph.Clear(); this.pkeys.Clear();
+        this.rx.Clear(); this.ry.Clear(); this.rw.Clear(); this.rh.Clear(); this.keys.Clear();
+    }
+
+    public void End() { }
+    public int Count() { return this.px.Count; }
+
+    public bool FocusRect(double[] outXYWH) {
+        if (this.focus < 0 || this.focus >= this.px.Count || outXYWH == null || outXYWH.Length < 4) { return false; }
+        outXYWH[0] = this.px[this.focus];
+        outXYWH[1] = this.py[this.focus];
+        outXYWH[2] = this.pw[this.focus];
+        outXYWH[3] = this.ph[this.focus];
+        return true;
+    }
+
+    private int Step(int from, int dir) {
+        int n = this.px.Count;
+        if (from < 0 || from >= n) { return n > 0 ? 0 : -1; }
+        double cx = this.px[from] + this.pw[from] * 0.5;
+        double cy = this.py[from] + this.ph[from] * 0.5;
+        int best = -1;
+        double bestScore = 1e18;
+        for (int i = 0; i < n; i = i + 1) {
+            if (i == from) { continue; }
+            double x = this.px[i] + this.pw[i] * 0.5;
+            double y = this.py[i] + this.ph[i] * 0.5;
+            double main = dir == 0 ? (cy - y) : (dir == 1 ? (y - cy) : (dir == 2 ? (cx - x) : (x - cx)));
+            double side = dir < 2 ? Math.Abs(x - cx) : Math.Abs(y - cy);
+            if (main <= 1.0) { continue; }
+            double overlap = dir < 2
+                ? Math.Min(this.px[from] + this.pw[from], this.px[i] + this.pw[i]) - Math.Max(this.px[from], this.px[i])
+                : Math.Min(this.py[from] + this.ph[from], this.py[i] + this.ph[i]) - Math.Max(this.py[from], this.py[i]);
+            double score = main + side * 2.0 - (overlap > 0.0 ? 100000.0 : 0.0);
+            if (score < bestScore) { bestScore = score; best = i; }
+        }
+        if (best >= 0) { return best; }
+        if (!this.wrap) { return from; }
+        double far = -1e18;
+        for (int i = 0; i < n; i = i + 1) {
+            if (i == from) { continue; }
+            double x = this.px[i] + this.pw[i] * 0.5;
+            double y = this.py[i] + this.ph[i] * 0.5;
+            double main = dir == 0 ? (y - cy) : (dir == 1 ? (cy - y) : (dir == 2 ? (x - cx) : (cx - x)));
+            double side = dir < 2 ? Math.Abs(x - cx) : Math.Abs(y - cy);
+            double score = main - side * 2.0;
+            if (main > 1.0 && score > far) { far = score; best = i; }
+        }
+        return best >= 0 ? best : from;
+    }
+}

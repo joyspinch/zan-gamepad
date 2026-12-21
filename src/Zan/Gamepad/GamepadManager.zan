@@ -3,24 +3,59 @@ using System.Collections.Generic;
 
 namespace Zan.Gamepad;
 
-// 游戏手柄统一管理器：封装跨平台轮询、每帧边沿检测（JustPressed/JustReleased）、激活槽位追踪与定时震动自动停机。
+// 游戏手柄统一管理器（零虚接口直接分发）：
+// 负责 4 槽位采样与单人合并态（Merged）、每帧按键边沿检测、左摇杆+十字键滞回连发导航（NavRepeat）、
+// 键鼠/手柄活跃设备自动感知（UsingPad/NoteKeyboard）以及定时震动自动停机。
 public class GamepadManager : IDisposable {
     public const int MaxSlots = 4;
 
-    private IGamepadBackend backend;
+    private PlatformGamepadBackend native;
+    private VirtualGamepad virtualPad;
+    private bool nullMode;
+
     private GamepadState[] current;
     private int[] prevButtons;
     private double[] rumbleRemaining;
+
+    private GamepadState merged;
+    private int mergedPrevButtons;
+    private bool[] navDown;
+    private bool[] navPrev;
+    private bool[] navFire;
+    private double[] navHeld;
+    private double[] navNext;
+
     private int activeIndex;
     private int activeLayout;
+    private bool lastWasPad;
 
-    public GamepadManager(IGamepadBackend backend = null) {
-        this.backend = backend != null ? backend : new PlatformGamepadBackend();
+    public int LayoutOverride = -1;
+    public bool SwapConfirm = false;
+    public bool RumbleEnabled = true;
+    public double RumbleScale = 1.0;
+    public double NavPressThreshold = 0.50;
+    public double NavReleaseThreshold = 0.35;
+    public double RepeatDelay = 0.40;
+    public double RepeatRate = 0.08;
+
+    public GamepadManager(VirtualGamepad virtualOverride = null, bool disableNative = false) {
+        this.virtualPad = virtualOverride;
+        this.nullMode = disableNative && virtualOverride == null;
+        this.native = (virtualOverride == null && !this.nullMode) ? new PlatformGamepadBackend() : null;
         this.current = new GamepadState[GamepadManager.MaxSlots];
         this.prevButtons = new int[GamepadManager.MaxSlots];
         this.rumbleRemaining = new double[GamepadManager.MaxSlots];
+        this.merged = new GamepadState();
+        this.merged.Index = -1;
+        this.mergedPrevButtons = 0;
+        this.navDown = new bool[4];
+        this.navPrev = new bool[4];
+        this.navFire = new bool[4];
+        this.navHeld = new double[4];
+        this.navNext = new double[4];
         this.activeIndex = 0;
         this.activeLayout = GamepadLayout.Xbox;
+        this.lastWasPad = false;
         for (int i = 0; i < GamepadManager.MaxSlots; i = i + 1) {
             GamepadState s = new GamepadState();
             s.Index = i;
@@ -28,16 +63,57 @@ public class GamepadManager : IDisposable {
         }
     }
 
-    public string BackendName { get { return this.backend.BackendName(); } }
+    public VirtualGamepad Virtual { get { return this.virtualPad; } }
+
+    public string BackendName {
+        get {
+            if (this.virtualPad != null) { return "Virtual.Gamepad"; }
+            if (this.nullMode || this.native == null) { return "None.Gamepad"; }
+            return this.native.BackendName();
+        }
+    }
+
     public int ActiveIndex { get { return this.activeIndex; } }
-    public int ActiveLayout { get { return this.activeLayout; } }
+    public int ActiveLayout { get { return this.LayoutOverride >= 0 ? this.LayoutOverride : this.activeLayout; } }
+    public int ConfirmButton { get { return this.SwapConfirm ? GamepadButton.East : GamepadButton.South; } }
+    public int BackButton { get { return this.SwapConfirm ? GamepadButton.South : GamepadButton.East; } }
+    public bool Connected { get { return this.merged.Connected; } }
+    public bool UsingPad { get { return this.lastWasPad && this.ConnectedCount() > 0; } }
+
+    public void NoteKeyboard() {
+        this.lastWasPad = false;
+    }
+
+    public int ConnectedCount() {
+        int n = 0;
+        for (int i = 0; i < GamepadManager.MaxSlots; i = i + 1) {
+            if (this.current[i] != null && this.current[i].Connected) { n = n + 1; }
+        }
+        return n;
+    }
 
     public List<GamepadInfo> ListControllers() {
-        return this.backend.ListControllers();
+        if (this.virtualPad != null) { return this.virtualPad.ListControllers(); }
+        if (this.native != null) { return this.native.ListControllers(); }
+        return new List<GamepadInfo>();
+    }
+
+    private GamepadState PollSlotRaw(int index) {
+        if (this.virtualPad != null) { return this.virtualPad.PollState(index); }
+        if (this.native != null) { return this.native.PollState(index); }
+        GamepadState empty = new GamepadState();
+        empty.Index = index;
+        return empty;
+    }
+
+    private bool SetSlotVibrationRaw(int index, double leftMotor, double rightMotor) {
+        if (this.virtualPad != null) { return this.virtualPad.SetVibration(index, leftMotor, rightMotor); }
+        if (this.native != null) { return this.native.SetVibration(index, leftMotor, rightMotor); }
+        return false;
     }
 
     public GamepadState Poll(int index = 0) {
-        GamepadState st = this.backend.PollState(index);
+        GamepadState st = this.PollSlotRaw(index);
         if (index >= 0 && index < GamepadManager.MaxSlots && st != null) {
             this.current[index] = st;
             if (st.Connected && st.Layout != GamepadLayout.Generic) {
@@ -47,80 +123,239 @@ public class GamepadManager : IDisposable {
         return st;
     }
 
-    // 每帧推进一次：批量采样 4 槽位并更新边沿状态与定时震动衰减。
+    // 每帧推进一次：采样 4 槽位、计算合并态、更新边沿与滞回连发导航及定时震动衰减。
     public void Update(double dt = 0.0) {
+        this.mergedPrevButtons = this.merged.Connected ? this.merged.Buttons : 0;
+        bool anyConn = false;
+        int mBtns = 0;
+        double mLX = 0.0; double mLY = 0.0; double mRX = 0.0; double mRY = 0.0;
+        double mLT = 0.0; double mRT = 0.0;
+        double mRawLX = 0.0; double mRawLY = 0.0;
+        string mName = "";
+        int mLayout = this.activeLayout;
+
         for (int i = 0; i < GamepadManager.MaxSlots; i = i + 1) {
-            this.prevButtons[i] = this.current[i] != null ? this.current[i].Buttons : 0;
-            GamepadState st = this.backend.PollState(i);
+            int prev = (this.current[i] != null && this.current[i].Connected) ? this.current[i].Buttons : 0;
+            this.prevButtons[i] = prev;
+            GamepadState st = this.PollSlotRaw(i);
             if (st == null) {
                 st = new GamepadState();
                 st.Index = i;
             }
+            if (this.LayoutOverride >= 0 && st.Connected) {
+                st.Layout = this.LayoutOverride;
+            }
             this.current[i] = st;
-            if (st.Connected && (st.Buttons != 0 || st.LeftStickX != 0.0 || st.LeftStickY != 0.0)) {
-                this.activeIndex = i;
-                if (st.Layout != GamepadLayout.Generic) {
-                    this.activeLayout = st.Layout;
+            if (st.Connected) {
+                if (!anyConn) {
+                    mName = st.Name;
+                    if (st.Layout != GamepadLayout.Generic) { mLayout = st.Layout; }
+                }
+                anyConn = true;
+                mBtns = mBtns | st.Buttons;
+                if (Math.Abs(st.LeftStickX) > Math.Abs(mLX)) { mLX = st.LeftStickX; }
+                if (Math.Abs(st.LeftStickY) > Math.Abs(mLY)) { mLY = st.LeftStickY; }
+                if (Math.Abs(st.RightStickX) > Math.Abs(mRX)) { mRX = st.RightStickX; }
+                if (Math.Abs(st.RightStickY) > Math.Abs(mRY)) { mRY = st.RightStickY; }
+                if (st.LeftTrigger > mLT) { mLT = st.LeftTrigger; }
+                if (st.RightTrigger > mRT) { mRT = st.RightTrigger; }
+                double rlx = st.RawLeftStickX != 0.0 ? st.RawLeftStickX : st.LeftStickX;
+                double rly = st.RawLeftStickY != 0.0 ? st.RawLeftStickY : st.LeftStickY;
+                if (Math.Abs(rlx) > Math.Abs(mRawLX)) { mRawLX = rlx; }
+                if (Math.Abs(rly) > Math.Abs(mRawLY)) { mRawLY = rly; }
+
+                bool newlyPressed = (st.Buttons & (~prev)) != 0;
+                bool stickActive = Math.Abs(st.LeftStickX) > 0.5 || Math.Abs(st.LeftStickY) > 0.5 ||
+                                   Math.Abs(st.RightStickX) > 0.5 || Math.Abs(st.RightStickY) > 0.5;
+                if (newlyPressed || stickActive) {
+                    this.activeIndex = i;
+                    this.lastWasPad = true;
+                    if (st.Layout != GamepadLayout.Generic) {
+                        this.activeLayout = st.Layout;
+                        mLayout = st.Layout;
+                    }
                 }
             }
             if (this.rumbleRemaining[i] > 0.0 && dt > 0.0) {
                 this.rumbleRemaining[i] = this.rumbleRemaining[i] - dt;
                 if (this.rumbleRemaining[i] <= 0.0) {
                     this.rumbleRemaining[i] = 0.0;
-                    this.backend.SetVibration(i, 0.0, 0.0);
+                    this.SetSlotVibrationRaw(i, 0.0, 0.0);
+                }
+            }
+        }
+
+        this.merged.Connected = anyConn;
+        this.merged.Name = mName;
+        this.merged.Layout = this.LayoutOverride >= 0 ? this.LayoutOverride : mLayout;
+        this.merged.Buttons = anyConn ? mBtns : 0;
+        this.merged.LeftStickX = anyConn ? mLX : 0.0;
+        this.merged.LeftStickY = anyConn ? mLY : 0.0;
+        this.merged.RightStickX = anyConn ? mRX : 0.0;
+        this.merged.RightStickY = anyConn ? mRY : 0.0;
+        this.merged.LeftTrigger = anyConn ? mLT : 0.0;
+        this.merged.RightTrigger = anyConn ? mRT : 0.0;
+        this.merged.RawLeftStickX = anyConn ? mRawLX : 0.0;
+        this.merged.RawLeftStickY = anyConn ? mRawLY : 0.0;
+
+        this.UpdateMergedNav(dt);
+    }
+
+    private static int DirIndex(int dirMask) {
+        if (dirMask == GamepadButton.DPadUp) { return 0; }
+        if (dirMask == GamepadButton.DPadDown) { return 1; }
+        if (dirMask == GamepadButton.DPadLeft) { return 2; }
+        if (dirMask == GamepadButton.DPadRight) { return 3; }
+        return -1;
+    }
+
+    private void UpdateMergedNav(double dt) {
+        double x = this.merged.RawLeftStickX;
+        double y = this.merged.RawLeftStickY;
+        int btns = this.merged.Connected ? this.merged.Buttons : 0;
+        int[] masks = new int[] { GamepadButton.DPadUp, GamepadButton.DPadDown, GamepadButton.DPadLeft, GamepadButton.DPadRight };
+
+        for (int d = 0; d < 4; d = d + 1) {
+            this.navPrev[d] = this.navDown[d];
+            this.navFire[d] = false;
+            if (!this.merged.Connected) {
+                this.navDown[d] = false;
+                this.navHeld[d] = 0.0;
+                this.navNext[d] = 0.0;
+                continue;
+            }
+            double v = d == 0 ? (0.0 - y) : (d == 1 ? y : (d == 2 ? (0.0 - x) : x));
+            bool stick = this.navDown[d] ? (v > this.NavReleaseThreshold) : (v > this.NavPressThreshold);
+            if (stick && !this.navDown[d]) {
+                double main = Math.Abs(d < 2 ? y : x);
+                double other = Math.Abs(d < 2 ? x : y);
+                if (other > main * 1.25) { stick = false; }
+            }
+            bool dpad = (btns & masks[d]) == masks[d];
+            this.navDown[d] = dpad || stick;
+            if (this.navDown[d] && !this.navPrev[d]) {
+                this.navFire[d] = true;
+                this.navHeld[d] = 0.0;
+                this.navNext[d] = this.RepeatDelay;
+            } else if (this.navDown[d]) {
+                this.navHeld[d] = this.navHeld[d] + dt;
+                if (this.navHeld[d] >= this.navNext[d]) {
+                    this.navFire[d] = true;
+                    this.navNext[d] = this.navNext[d] + this.RepeatRate;
                 }
             }
         }
     }
 
-    public GamepadState State(int index = 0) {
-        if (index < 0 || index >= GamepadManager.MaxSlots) { return new GamepadState(); }
+    public GamepadState State(int index = -1) {
+        if (index < 0) { return this.merged; }
+        if (index >= GamepadManager.MaxSlots) { return new GamepadState(); }
         return this.current[index];
     }
 
-    public bool IsDown(int buttonMask, int index = 0) {
-        if (index < 0 || index >= GamepadManager.MaxSlots) { return false; }
+    public bool IsDown(int buttonMask, int index = -1) {
+        if (index < 0) { return this.merged.Connected && ((this.merged.Buttons & buttonMask) == buttonMask); }
+        if (index >= GamepadManager.MaxSlots) { return false; }
         GamepadState s = this.current[index];
         return s != null && s.Connected && ((s.Buttons & buttonMask) == buttonMask);
     }
 
-    public bool JustPressed(int buttonMask, int index = 0) {
-        if (index < 0 || index >= GamepadManager.MaxSlots) { return false; }
+    public bool JustPressed(int buttonMask, int index = -1) {
+        if (index < 0) {
+            return this.merged.Connected &&
+                   ((this.merged.Buttons & buttonMask) == buttonMask) &&
+                   ((this.mergedPrevButtons & buttonMask) != buttonMask);
+        }
+        if (index >= GamepadManager.MaxSlots) { return false; }
         GamepadState s = this.current[index];
         if (s == null || !s.Connected) { return false; }
         return ((s.Buttons & buttonMask) == buttonMask) && ((this.prevButtons[index] & buttonMask) != buttonMask);
     }
 
-    public bool JustReleased(int buttonMask, int index = 0) {
-        if (index < 0 || index >= GamepadManager.MaxSlots) { return false; }
+    public bool JustReleased(int buttonMask, int index = -1) {
+        if (index < 0) {
+            int curm = this.merged.Connected ? this.merged.Buttons : 0;
+            return ((curm & buttonMask) != buttonMask) && ((this.mergedPrevButtons & buttonMask) == buttonMask);
+        }
+        if (index >= GamepadManager.MaxSlots) { return false; }
         GamepadState s = this.current[index];
         int cur = (s != null && s.Connected) ? s.Buttons : 0;
         return ((cur & buttonMask) != buttonMask) && ((this.prevButtons[index] & buttonMask) == buttonMask);
     }
 
     public bool AnyJustPressed(int buttonMask) {
-        for (int i = 0; i < GamepadManager.MaxSlots; i = i + 1) {
-            if (this.JustPressed(buttonMask, i)) { return true; }
-        }
-        return false;
+        return this.JustPressed(buttonMask, -1);
+    }
+
+    public bool NavDown(int dirMask) {
+        int d = GamepadManager.DirIndex(dirMask);
+        return d >= 0 && this.navDown[d];
+    }
+
+    public bool NavPressed(int dirMask) {
+        int d = GamepadManager.DirIndex(dirMask);
+        return d >= 0 && this.navDown[d] && !this.navPrev[d];
+    }
+
+    public bool NavRepeat(int dirMask) {
+        int d = GamepadManager.DirIndex(dirMask);
+        return d >= 0 && this.navFire[d];
     }
 
     public string Hint(int buttonMask, string actionText) {
-        return GamepadGlyph.Hint(this.activeLayout, buttonMask, actionText);
+        return GamepadGlyph.Hint(this.ActiveLayout, buttonMask, actionText);
     }
 
     public bool SetVibration(int index, double leftMotor, double rightMotor) {
-        return this.backend.SetVibration(index, leftMotor, rightMotor);
+        if (!this.RumbleEnabled) { return false; }
+        double l = leftMotor * this.RumbleScale;
+        double r = rightMotor * this.RumbleScale;
+        if (l < 0.0) { l = 0.0; } else if (l > 1.0) { l = 1.0; }
+        if (r < 0.0) { r = 0.0; } else if (r > 1.0) { r = 1.0; }
+        if (index < 0) {
+            bool ok = false;
+            for (int i = 0; i < GamepadManager.MaxSlots; i = i + 1) {
+                if (this.current[i] != null && this.current[i].Connected && this.SetSlotVibrationRaw(i, l, r)) {
+                    ok = true;
+                }
+            }
+            return ok;
+        }
+        return this.SetSlotVibrationRaw(index, l, r);
     }
 
-    public bool Rumble(double leftMotor, double rightMotor, double durationSec, int index = 0) {
-        if (index < 0 || index >= GamepadManager.MaxSlots) { return false; }
-        this.rumbleRemaining[index] = durationSec > 0.0 ? durationSec : 0.0;
-        return this.backend.SetVibration(index, leftMotor, rightMotor);
+    public bool Rumble(double leftMotor, double rightMotor, double durationSec, int index = -1) {
+        if (!this.RumbleEnabled) { return false; }
+        double dur = durationSec > 0.0 ? durationSec : 0.0;
+        if (index < 0) {
+            bool ok = false;
+            for (int i = 0; i < GamepadManager.MaxSlots; i = i + 1) {
+                if (this.current[i] != null && this.current[i].Connected && this.SetVibration(i, leftMotor, rightMotor)) {
+                    this.rumbleRemaining[i] = dur;
+                    ok = true;
+                }
+            }
+            return ok;
+        }
+        if (index >= GamepadManager.MaxSlots) { return false; }
+        this.rumbleRemaining[index] = dur;
+        return this.SetVibration(index, leftMotor, rightMotor);
+    }
+
+    public void StopRumble() {
+        for (int i = 0; i < GamepadManager.MaxSlots; i = i + 1) {
+            if (this.rumbleRemaining[i] > 0.0) {
+                this.rumbleRemaining[i] = 0.0;
+                this.SetSlotVibrationRaw(i, 0.0, 0.0);
+            }
+        }
     }
 
     public void Dispose() {
-        PlatformGamepadBackend native = this.backend as PlatformGamepadBackend;
-        if (native != null) { native.Dispose(); }
+        this.StopRumble();
+        if (this.native != null) {
+            this.native.Dispose();
+            this.native = null;
+        }
     }
 }

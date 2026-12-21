@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Zan.Gamepad;
-using Zan.Gamepad.Testing;
 
 public class Program {
     public static int Main() {
@@ -11,26 +10,28 @@ public class Program {
         double dzNeg = GamepadState.ApplyDeadzone(-1.0, 0.15);
         Console.WriteLine("deadzone=" + (dzZero == 0.0 ? "1" : "0") + "|" + (dzFull > 0.99 ? "1" : "0") + "|" + (dzNeg < -0.99 ? "1" : "0"));
 
-        // 2. Mock 手柄按键、摇杆与震动测试
-        MockGamepadBackend mock = new MockGamepadBackend();
+        // 2. VirtualGamepad 手柄按键、摇杆与震动测试（零虚接口直接注入）
+        VirtualGamepad vpad = new VirtualGamepad();
         GamepadState s0 = new GamepadState();
         s0.Index = 0;
         s0.Connected = true;
         s0.Buttons = GamepadButton.South | GamepadButton.RightShoulder;
         s0.LeftStickX = GamepadState.ApplyDeadzone(0.6, 0.2);
         s0.RightTrigger = 0.85;
-        mock.SetState(0, s0);
+        vpad.SetState(0, s0);
 
-        GamepadManager mgr = new GamepadManager(mock);
-        List<GamepadInfo> ctrls = mgr.ListControllers();
-        GamepadState polled = mgr.Poll(0);
-        bool vibOk = mgr.SetVibration(0, 0.75, 0.5);
-        Console.WriteLine("pad=" + ctrls.Count.ToString() + "|" + (polled.IsPressed(GamepadButton.South) ? "1" : "0") + "|" + (polled.IsPressed(GamepadButton.North) ? "1" : "0") + "|" + (polled.LeftStickX > 0.49 && polled.LeftStickX < 0.51 ? "1" : "0"));
-        Console.WriteLine("vib=" + (vibOk ? "1" : "0") + "|" + (mock.LastLeftMotor > 0.74 ? "1" : "0"));
+        using (GamepadManager mgr = new GamepadManager(vpad)) {
+            List<GamepadInfo> ctrls = mgr.ListControllers();
+            GamepadState polled = mgr.Poll(0);
+            bool vibOk = mgr.SetVibration(0, 0.75, 0.5);
+            Console.WriteLine("pad=" + ctrls.Count.ToString() + "|" + (polled.IsPressed(GamepadButton.South) ? "1" : "0") + "|" + (polled.IsPressed(GamepadButton.North) ? "1" : "0") + "|" + (polled.LeftStickX > 0.49 && polled.LeftStickX < 0.51 ? "1" : "0"));
+            Console.WriteLine("vib=" + (vibOk ? "1" : "0") + "|" + (vpad.LastLeftMotor > 0.74 ? "1" : "0"));
+        }
 
         // 3. 原生平台探测
-        PlatformGamepadBackend native = new PlatformGamepadBackend();
-        Console.WriteLine("native=" + (native.BackendName().Length > 0 ? "1" : "0"));
+        using (PlatformGamepadBackend native = new PlatformGamepadBackend()) {
+            Console.WriteLine("native=" + (native.BackendName().Length > 0 ? "1" : "0"));
+        }
         return 0;
     }
 }

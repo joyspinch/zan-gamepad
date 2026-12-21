@@ -2,7 +2,7 @@ using System;
 
 namespace Zan.Gamepad;
 
-// 手柄按键提示文字、图集键与官方配色（下沉自 game/common/input/Glyph，按 GamepadLayout 自动适配 Xbox/PS/Switch/SteamDeck）。
+// 手柄按键提示文字、图集键与官方配色（按 GamepadLayout 自动适配 Xbox / PlayStation / Switch / Steam Deck）。
 public class GamepadGlyph {
     public static string Label(int layout, int buttonMask) {
         if (layout == GamepadLayout.PlayStation) {
@@ -31,7 +31,7 @@ public class GamepadGlyph {
             if (buttonMask == GamepadButton.Back) { return "−"; }
             if (buttonMask == GamepadButton.Start) { return "+"; }
             if (buttonMask == GamepadButton.LeftThumb) { return "LS"; }
-            if (buttonMask == GamepadButton.RightThumb) { return "RS"; }
+            if (buttonMask == GamepadButton.RightThumb) { return "R3"; }
             if (buttonMask == GamepadButton.Guide) { return "Home"; }
         } else if (layout == GamepadLayout.SteamDeck) {
             if (buttonMask == GamepadButton.LeftShoulder) { return "L1"; }
@@ -101,6 +101,10 @@ public class GamepadGlyph {
             return unchecked((int)0xFF3A3F4A);
         }
         return unchecked((int)0xFF4A4A52);
+    }
+
+    public static int TextColor(int layout, int buttonMask) {
+        return unchecked((int)0xFFFFFFFF);
     }
 
     public static string Hint(int layout, int buttonMask, string actionText) {

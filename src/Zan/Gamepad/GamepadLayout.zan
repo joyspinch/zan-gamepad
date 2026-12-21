@@ -2,13 +2,21 @@ using System;
 
 namespace Zan.Gamepad;
 
-// 控制器物理布局枚举与 USB Vendor/名称自动识别（下沉自 game/common/input）。
+// 控制器物理布局枚举与 USB Vendor/设备名称自动识别。
 public class GamepadLayout {
     public const int Generic = 0;
     public const int Xbox = 1;
     public const int PlayStation = 2;
     public const int Switch = 3;
     public const int SteamDeck = 4;
+
+    public static string NameOf(int layout) {
+        if (layout == GamepadLayout.Xbox) { return "Xbox"; }
+        if (layout == GamepadLayout.PlayStation) { return "PlayStation"; }
+        if (layout == GamepadLayout.Switch) { return "Switch"; }
+        if (layout == GamepadLayout.SteamDeck) { return "SteamDeck"; }
+        return "Generic";
+    }
 
     public static int FromVendor(int vendorId, int productId) {
         if (vendorId == 0x054C) { return GamepadLayout.PlayStation; } // Sony
@@ -31,7 +39,7 @@ public class GamepadLayout {
         if (s.IndexOf("switch") >= 0 || s.IndexOf("joy-con") >= 0 || s.IndexOf("nintendo") >= 0 || s.IndexOf("pro controller") >= 0) {
             return GamepadLayout.Switch;
         }
-        if (s.IndexOf("xbox") >= 0 || s.IndexOf("xinput") >= 0 || s.IndexOf("x-box") >= 0) {
+        if (s.IndexOf("xbox") >= 0 || s.IndexOf("xinput") >= 0 || s.IndexOf("x-box") >= 0 || s.IndexOf("steam") >= 0) {
             return GamepadLayout.Xbox;
         }
         return GamepadLayout.Generic;
