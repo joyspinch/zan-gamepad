@@ -1,0 +1,56 @@
+using System;
+using Zan.Gamepad;
+using Zan.Gamepad.Testing;
+
+class Program {
+    static void Check(bool ok, string msg) {
+        if (!ok) { throw new Exception("FAIL: " + msg); }
+    }
+
+    static void Main() {
+        Program.Check(GamepadLayout.FromVendor(0x054C, 0x0CE6) == GamepadLayout.PlayStation, "PS vendor");
+        Program.Check(GamepadLayout.FromName("Sony DualSense Wireless") == GamepadLayout.PlayStation, "PS name");
+        Program.Check(GamepadLayout.FromName("Nintendo Switch Pro Controller") == GamepadLayout.Switch, "Switch name");
+        Program.Check(GamepadLayout.FromVendor(0x28DE, 0x1205) == GamepadLayout.SteamDeck, "Deck vendor");
+
+        Program.Check(GamepadGlyph.Label(GamepadLayout.PlayStation, GamepadButton.South) == "×", "PS South glyph");
+        Program.Check(GamepadGlyph.Label(GamepadLayout.Switch, GamepadButton.East) == "A", "Switch East glyph");
+        Program.Check(GamepadGlyph.Key(GamepadLayout.SteamDeck, GamepadButton.Guide) == "sd_guide", "Deck guide key");
+        Program.Check(GamepadGlyph.Hint(GamepadLayout.Xbox, GamepadButton.South, "确认") == "A 确认", "Xbox hint");
+
+        Program.Check(PlatformGamepadBackend.EvdevNormAbs(128, 0, 256, true) == 0.0, "EvdevNormAbs center");
+        Program.Check(PlatformGamepadBackend.EvdevIoc(2, 0x02, 8) != 0L, "EvdevIoc non-zero");
+
+        MockGamepadBackend mock = new MockGamepadBackend();
+        using (GamepadManager mgr = new GamepadManager(mock)) {
+            GamepadState s0 = new GamepadState();
+            s0.Index = 0;
+            s0.Connected = true;
+            s0.Layout = GamepadLayout.PlayStation;
+            s0.Buttons = GamepadButton.South;
+            mock.SetState(0, s0);
+
+            mgr.Update(0.016);
+            Program.Check(mgr.IsDown(GamepadButton.South, 0), "IsDown frame 1");
+            Program.Check(mgr.JustPressed(GamepadButton.South, 0), "JustPressed frame 1");
+            Program.Check(mgr.AnyJustPressed(GamepadButton.South), "AnyJustPressed frame 1");
+            Program.Check(mgr.Hint(GamepadButton.South, "跳跃") == "× 跳跃", "Active layout hint");
+
+            mgr.Rumble(0.8, 0.4, 0.05, 0);
+            Program.Check(mock.LastLeftMotor > 0.79, "Rumble start");
+
+            mgr.Update(0.06);
+            Program.Check(!mgr.JustPressed(GamepadButton.South, 0), "Not JustPressed frame 2");
+            Program.Check(mock.LastLeftMotor == 0.0, "Rumble auto-stop");
+
+            GamepadState s1 = new GamepadState();
+            s1.Index = 0;
+            s1.Connected = true;
+            s1.Buttons = 0;
+            mock.SetState(0, s1);
+            mgr.Update(0.016);
+            Program.Check(mgr.JustReleased(GamepadButton.South, 0), "JustReleased frame 3");
+        }
+        Console.WriteLine("gamepad_ergonomic_sunk PASS");
+    }
+}

@@ -1,26 +1,126 @@
+using System;
 using System.Collections.Generic;
 
 namespace Zan.Gamepad;
 
-// 游戏手柄管理器，封装轮询、死区过滤与震动反馈。
-public class GamepadManager {
+// 游戏手柄统一管理器：封装跨平台轮询、每帧边沿检测（JustPressed/JustReleased）、激活槽位追踪与定时震动自动停机。
+public class GamepadManager : IDisposable {
+    public const int MaxSlots = 4;
+
     private IGamepadBackend backend;
+    private GamepadState[] current;
+    private int[] prevButtons;
+    private double[] rumbleRemaining;
+    private int activeIndex;
+    private int activeLayout;
 
     public GamepadManager(IGamepadBackend backend = null) {
         this.backend = backend != null ? backend : new PlatformGamepadBackend();
+        this.current = new GamepadState[GamepadManager.MaxSlots];
+        this.prevButtons = new int[GamepadManager.MaxSlots];
+        this.rumbleRemaining = new double[GamepadManager.MaxSlots];
+        this.activeIndex = 0;
+        this.activeLayout = GamepadLayout.Xbox;
+        for (int i = 0; i < GamepadManager.MaxSlots; i = i + 1) {
+            GamepadState s = new GamepadState();
+            s.Index = i;
+            this.current[i] = s;
+        }
     }
 
     public string BackendName { get { return this.backend.BackendName(); } }
+    public int ActiveIndex { get { return this.activeIndex; } }
+    public int ActiveLayout { get { return this.activeLayout; } }
 
     public List<GamepadInfo> ListControllers() {
         return this.backend.ListControllers();
     }
 
     public GamepadState Poll(int index = 0) {
-        return this.backend.PollState(index);
+        GamepadState st = this.backend.PollState(index);
+        if (index >= 0 && index < GamepadManager.MaxSlots && st != null) {
+            this.current[index] = st;
+            if (st.Connected && st.Layout != GamepadLayout.Generic) {
+                this.activeLayout = st.Layout;
+            }
+        }
+        return st;
+    }
+
+    // 每帧推进一次：批量采样 4 槽位并更新边沿状态与定时震动衰减。
+    public void Update(double dt = 0.0) {
+        for (int i = 0; i < GamepadManager.MaxSlots; i = i + 1) {
+            this.prevButtons[i] = this.current[i] != null ? this.current[i].Buttons : 0;
+            GamepadState st = this.backend.PollState(i);
+            if (st == null) {
+                st = new GamepadState();
+                st.Index = i;
+            }
+            this.current[i] = st;
+            if (st.Connected && (st.Buttons != 0 || st.LeftStickX != 0.0 || st.LeftStickY != 0.0)) {
+                this.activeIndex = i;
+                if (st.Layout != GamepadLayout.Generic) {
+                    this.activeLayout = st.Layout;
+                }
+            }
+            if (this.rumbleRemaining[i] > 0.0 && dt > 0.0) {
+                this.rumbleRemaining[i] = this.rumbleRemaining[i] - dt;
+                if (this.rumbleRemaining[i] <= 0.0) {
+                    this.rumbleRemaining[i] = 0.0;
+                    this.backend.SetVibration(i, 0.0, 0.0);
+                }
+            }
+        }
+    }
+
+    public GamepadState State(int index = 0) {
+        if (index < 0 || index >= GamepadManager.MaxSlots) { return new GamepadState(); }
+        return this.current[index];
+    }
+
+    public bool IsDown(int buttonMask, int index = 0) {
+        if (index < 0 || index >= GamepadManager.MaxSlots) { return false; }
+        GamepadState s = this.current[index];
+        return s != null && s.Connected && ((s.Buttons & buttonMask) == buttonMask);
+    }
+
+    public bool JustPressed(int buttonMask, int index = 0) {
+        if (index < 0 || index >= GamepadManager.MaxSlots) { return false; }
+        GamepadState s = this.current[index];
+        if (s == null || !s.Connected) { return false; }
+        return ((s.Buttons & buttonMask) == buttonMask) && ((this.prevButtons[index] & buttonMask) != buttonMask);
+    }
+
+    public bool JustReleased(int buttonMask, int index = 0) {
+        if (index < 0 || index >= GamepadManager.MaxSlots) { return false; }
+        GamepadState s = this.current[index];
+        int cur = (s != null && s.Connected) ? s.Buttons : 0;
+        return ((cur & buttonMask) != buttonMask) && ((this.prevButtons[index] & buttonMask) == buttonMask);
+    }
+
+    public bool AnyJustPressed(int buttonMask) {
+        for (int i = 0; i < GamepadManager.MaxSlots; i = i + 1) {
+            if (this.JustPressed(buttonMask, i)) { return true; }
+        }
+        return false;
+    }
+
+    public string Hint(int buttonMask, string actionText) {
+        return GamepadGlyph.Hint(this.activeLayout, buttonMask, actionText);
     }
 
     public bool SetVibration(int index, double leftMotor, double rightMotor) {
         return this.backend.SetVibration(index, leftMotor, rightMotor);
+    }
+
+    public bool Rumble(double leftMotor, double rightMotor, double durationSec, int index = 0) {
+        if (index < 0 || index >= GamepadManager.MaxSlots) { return false; }
+        this.rumbleRemaining[index] = durationSec > 0.0 ? durationSec : 0.0;
+        return this.backend.SetVibration(index, leftMotor, rightMotor);
+    }
+
+    public void Dispose() {
+        PlatformGamepadBackend native = this.backend as PlatformGamepadBackend;
+        if (native != null) { native.Dispose(); }
     }
 }

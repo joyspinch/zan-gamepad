@@ -1,6 +1,6 @@
 namespace Zan.Gamepad;
 
-// 标准手柄按键位掩码（兼容 XInput / Xbox / PlayStation 标准布局）。
+// 标准手柄按键位掩码（兼容 XInput / Xbox / PlayStation / Switch / Steam Deck 布局）。
 public class GamepadButton {
     public const int DPadUp = 0x0001;
     public const int DPadDown = 0x0002;
@@ -12,8 +12,32 @@ public class GamepadButton {
     public const int RightThumb = 0x0080;
     public const int LeftShoulder = 0x0100;
     public const int RightShoulder = 0x0200;
-    public const int South = 0x1000; // A / Cross
-    public const int East = 0x2000;  // B / Circle
-    public const int West = 0x4000;  // X / Square
-    public const int North = 0x8000; // Y / Triangle
+    public const int Guide = 0x0400;
+    public const int LeftTriggerDigital = 0x0800;
+    public const int South = 0x1000; // A / Cross / Switch B
+    public const int East = 0x2000;  // B / Circle / Switch A
+    public const int West = 0x4000;  // X / Square / Switch Y
+    public const int North = 0x8000; // Y / Triangle / Switch X
+    public const int RightTriggerDigital = 0x10000;
+
+    public static string NameOf(int buttonMask) {
+        if (buttonMask == GamepadButton.South) { return "south"; }
+        if (buttonMask == GamepadButton.East) { return "east"; }
+        if (buttonMask == GamepadButton.West) { return "west"; }
+        if (buttonMask == GamepadButton.North) { return "north"; }
+        if (buttonMask == GamepadButton.LeftShoulder) { return "lb"; }
+        if (buttonMask == GamepadButton.RightShoulder) { return "rb"; }
+        if (buttonMask == GamepadButton.LeftTriggerDigital) { return "lt"; }
+        if (buttonMask == GamepadButton.RightTriggerDigital) { return "rt"; }
+        if (buttonMask == GamepadButton.Back) { return "back"; }
+        if (buttonMask == GamepadButton.Start) { return "start"; }
+        if (buttonMask == GamepadButton.LeftThumb) { return "ls"; }
+        if (buttonMask == GamepadButton.RightThumb) { return "rs"; }
+        if (buttonMask == GamepadButton.DPadUp) { return "up"; }
+        if (buttonMask == GamepadButton.DPadDown) { return "down"; }
+        if (buttonMask == GamepadButton.DPadLeft) { return "left"; }
+        if (buttonMask == GamepadButton.DPadRight) { return "right"; }
+        if (buttonMask == GamepadButton.Guide) { return "guide"; }
+        return "unknown";
+    }
 }

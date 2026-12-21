@@ -1,0 +1,371 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace Zan.Gamepad;
+
+internal delegate int EvdevOpenFn(string path, int flags);
+internal delegate int EvdevCloseFn(int fd);
+internal delegate long EvdevReadFn(int fd, nint buf, long n);
+internal delegate long EvdevWriteFn(int fd, nint buf, long n);
+internal delegate int EvdevIoctlFn(int fd, long req, nint arg);
+internal delegate nint EvdevVoidPtrFn();
+
+internal class EvdevSlotDevice {
+    public int fd = -1;
+    public string path = "";
+    public string name = "";
+    public int vendor = 0;
+    public int product = 0;
+    public int layout = 0;
+    public bool positionalNW = false;
+    public bool canRumble = false;
+    public int ffId = -1;
+    public bool[] absPresent = new bool[64];
+    public int[] absMin = new int[64];
+    public int[] absMax = new int[64];
+    public int buttons = 0;
+    public double lx = 0.0;
+    public double ly = 0.0;
+    public double rx = 0.0;
+    public double ry = 0.0;
+    public double lt = 0.0;
+    public double rt = 0.0;
+    public int hatX = 0;
+    public int hatY = 0;
+
+    public void SetKey(int code, bool down) {
+        int mask = 0;
+        if (code == 0x130) { mask = GamepadButton.South; }
+        else if (code == 0x131) { mask = GamepadButton.East; }
+        else if (code == 0x133) { mask = this.positionalNW ? GamepadButton.North : GamepadButton.West; }
+        else if (code == 0x134) { mask = this.positionalNW ? GamepadButton.West : GamepadButton.North; }
+        else if (code == 0x136) { mask = GamepadButton.LeftShoulder; }
+        else if (code == 0x137) { mask = GamepadButton.RightShoulder; }
+        else if (code == 0x138) { mask = GamepadButton.LeftTriggerDigital; }
+        else if (code == 0x139) { mask = GamepadButton.RightTriggerDigital; }
+        else if (code == 0x13A) { mask = GamepadButton.Back; }
+        else if (code == 0x13B) { mask = GamepadButton.Start; }
+        else if (code == 0x13C) { mask = GamepadButton.Guide; }
+        else if (code == 0x13D) { mask = GamepadButton.LeftThumb; }
+        else if (code == 0x13E) { mask = GamepadButton.RightThumb; }
+        else if (code == 0x220) { mask = GamepadButton.DPadUp; }
+        else if (code == 0x221) { mask = GamepadButton.DPadDown; }
+        else if (code == 0x222) { mask = GamepadButton.DPadLeft; }
+        else if (code == 0x223) { mask = GamepadButton.DPadRight; }
+        if (mask != 0) {
+            if (down) { this.buttons = this.buttons | mask; }
+            else { this.buttons = this.buttons & (~mask); }
+        }
+    }
+
+    public void SetAbs(int code, int v) {
+        if (code < 0 || code >= 64) { return; }
+        int mn = this.absMin[code];
+        int mx = this.absMax[code];
+        if (code == 0x00) { this.lx = PlatformGamepadBackend.EvdevNormAbs(v, mn, mx, true); }
+        else if (code == 0x01) { this.ly = 0.0 - PlatformGamepadBackend.EvdevNormAbs(v, mn, mx, true); }
+        else if (code == 0x03) { this.rx = PlatformGamepadBackend.EvdevNormAbs(v, mn, mx, true); }
+        else if (code == 0x04) { this.ry = 0.0 - PlatformGamepadBackend.EvdevNormAbs(v, mn, mx, true); }
+        else if (code == 0x02 || code == 0x0A) { this.lt = PlatformGamepadBackend.EvdevNormAbs(v, mn, mx, false); }
+        else if (code == 0x05 || code == 0x09) { this.rt = PlatformGamepadBackend.EvdevNormAbs(v, mn, mx, false); }
+        else if (code == 0x10) { this.hatX = v < 0 ? -1 : (v > 0 ? 1 : 0); }
+        else if (code == 0x11) { this.hatY = v < 0 ? -1 : (v > 0 ? 1 : 0); }
+    }
+}
+
+public partial class PlatformGamepadBackend {
+    // Linux / SteamOS evdev 纯函数工具（全平台暴露供单元测试直接校验 ioctl 与归一化契约）。
+    public static long EvdevIoc(int dir, int nr, int size) {
+        return ((long)dir << 30) | ((long)size << 16) | ((long)0x45 << 8) | (long)nr;
+    }
+
+    public static double EvdevNormAbs(int v, int min, int max, bool centered) {
+        if (max <= min) { return 0.0; }
+        double t = (double)(v - min) / (double)(max - min);
+        if (t < 0.0) { t = 0.0; }
+        if (t > 1.0) { t = 1.0; }
+        return centered ? (t * 2.0 - 1.0) : t;
+    }
+
+#if LINUX && !ANDROID && !OHOS
+    private bool linuxProbed = false;
+    private bool linuxReady = false;
+    private nint libc = 0;
+    private EvdevOpenFn fOpen;
+    private EvdevCloseFn fClose;
+    private EvdevReadFn fRead;
+    private EvdevWriteFn fWrite;
+    private EvdevIoctlFn fIoctl;
+    private EvdevVoidPtrFn fErrno;
+    private nint evbuf = 0;
+    private nint scratch = 0;
+    private EvdevSlotDevice[] slotDev = null;
+    private List<string> ignoreIds = null;
+    private long nextScanMs = 0L;
+
+    private bool EnsureLinux() {
+        if (this.linuxProbed) { return this.linuxReady; }
+        this.linuxProbed = true;
+        this.libc = Interop.Load("libc.so.6");
+        if (this.libc == 0) { this.libc = Interop.Load("libc.so"); }
+        if (this.libc == 0) { return false; }
+        nint o = Interop.Symbol(this.libc, "open");
+        nint c = Interop.Symbol(this.libc, "close");
+        nint r = Interop.Symbol(this.libc, "read");
+        nint w = Interop.Symbol(this.libc, "write");
+        nint io = Interop.Symbol(this.libc, "ioctl");
+        if (o == 0 || c == 0 || r == 0 || w == 0 || io == 0) { return false; }
+        this.fOpen = (EvdevOpenFn)o;
+        this.fClose = (EvdevCloseFn)c;
+        this.fRead = (EvdevReadFn)r;
+        this.fWrite = (EvdevWriteFn)w;
+        this.fIoctl = (EvdevIoctlFn)io;
+        nint en = Interop.Symbol(this.libc, "__errno_location");
+        if (en != 0) { this.fErrno = (EvdevVoidPtrFn)en; }
+        this.evbuf = NativeMemory.Alloc(24 * 64);
+        this.scratch = NativeMemory.Alloc(128);
+        this.slotDev = new EvdevSlotDevice[PlatformGamepadBackend.MaxSlots];
+        this.ignoreIds = PlatformGamepadBackend.ParseIgnoreEnv(Environment.GetEnvironmentVariable("SDL_GAMECONTROLLER_IGNORE_DEVICES"));
+        this.linuxReady = true;
+        this.ScanLinuxIfDue();
+        return true;
+    }
+
+    private static List<string> ParseIgnoreEnv(string? env) {
+        List<string> res = new List<string>();
+        if (env == null || env.Length == 0) { return res; }
+        List<string> parts = env.Split(",");
+        for (int i = 0; i < parts.Count; i = i + 1) {
+            string p = parts[i].Trim().ToLower().Replace("0x", "");
+            if (p.Length > 0) { res.Add(p); }
+        }
+        return res;
+    }
+
+    private static string Hex4(int v) {
+        string h = "0123456789abcdef";
+        return h.Substring((v >> 12) & 15, 1) + h.Substring((v >> 8) & 15, 1) + h.Substring((v >> 4) & 15, 1) + h.Substring(v & 15, 1);
+    }
+
+    private bool IsIgnoredDevice(int vendor, int product) {
+        if (this.ignoreIds == null || this.ignoreIds.Count == 0) { return false; }
+        string k = PlatformGamepadBackend.Hex4(vendor) + "/" + PlatformGamepadBackend.Hex4(product);
+        for (int i = 0; i < this.ignoreIds.Count; i = i + 1) {
+            if (this.ignoreIds[i] == k) { return true; }
+        }
+        return false;
+    }
+
+    private static bool TestBit(nint bits, int bit) {
+        int by = (int)Marshal.ReadByte(bits, bit / 8) & 0xFF;
+        return (by & (1 << (bit % 8))) != 0;
+    }
+
+    private void ScanLinuxIfDue() {
+        long now = Stopwatch.GetMilliseconds();
+        if (now < this.nextScanMs) { return; }
+        this.nextScanMs = now + 2000L;
+        List<EvdevSlotDevice> found = new List<EvdevSlotDevice>();
+        bool steamVirtual = false;
+        for (int i = 0; i < PlatformGamepadBackend.MaxSlots; i = i + 1) {
+            if (this.slotDev[i] != null && this.slotDev[i].vendor == 0x28DE && this.slotDev[i].product == 0x11FF) {
+                steamVirtual = true;
+            }
+        }
+        for (int n = 0; n < 64; n = n + 1) {
+            string path = "/dev/input/event" + Convert.ToString(n);
+            bool already = false;
+            for (int i = 0; i < PlatformGamepadBackend.MaxSlots; i = i + 1) {
+                if (this.slotDev[i] != null && this.slotDev[i].path == path) { already = true; break; }
+            }
+            if (already) { continue; }
+            int fd = this.fOpen(path, 2 | 0x800 | 0x80000);
+            bool rw = fd >= 0;
+            if (fd < 0) { fd = this.fOpen(path, 0 | 0x800 | 0x80000); }
+            if (fd < 0) { continue; }
+            EvdevSlotDevice dev = this.ProbeEvdev(fd, path, rw);
+            if (dev == null) { this.fClose(fd); continue; }
+            found.Add(dev);
+            if (dev.vendor == 0x28DE && dev.product == 0x11FF) { steamVirtual = true; }
+        }
+        for (int k = 0; k < found.Count; k = k + 1) {
+            EvdevSlotDevice d = found[k];
+            bool skip = this.IsIgnoredDevice(d.vendor, d.product) || (steamVirtual && d.vendor == 0x28DE && d.product != 0x11FF);
+            int slot = -1;
+            if (!skip) {
+                for (int s = 0; s < PlatformGamepadBackend.MaxSlots; s = s + 1) {
+                    if (this.slotDev[s] == null) { slot = s; break; }
+                }
+            }
+            if (slot < 0) { this.fClose(d.fd); }
+            else { this.slotDev[slot] = d; }
+        }
+    }
+
+    private EvdevSlotDevice ProbeEvdev(int fd, string path, bool rw) {
+        nint b = this.scratch;
+        NativeMemory.Fill(b, 0, 128);
+        if (this.fIoctl(fd, PlatformGamepadBackend.EvdevIoc(2, 0x21, 96), b) < 0) { return null; }
+        if (!PlatformGamepadBackend.TestBit(b, 0x130)) { return null; }
+        NativeMemory.Fill(b, 0, 128);
+        if (this.fIoctl(fd, PlatformGamepadBackend.EvdevIoc(2, 0x23, 8), b) < 0) { return null; }
+        if (!PlatformGamepadBackend.TestBit(b, 0x00)) { return null; }
+
+        EvdevSlotDevice d = new EvdevSlotDevice();
+        d.fd = fd;
+        d.path = path;
+        for (int a = 0; a < 64; a = a + 1) { d.absPresent[a] = PlatformGamepadBackend.TestBit(b, a); }
+        NativeMemory.Fill(b, 0, 128);
+        if (rw && this.fIoctl(fd, PlatformGamepadBackend.EvdevIoc(2, 0x35, 16), b) >= 0) {
+            d.canRumble = PlatformGamepadBackend.TestBit(b, 0x50);
+        }
+        NativeMemory.Fill(b, 0, 128);
+        if (this.fIoctl(fd, PlatformGamepadBackend.EvdevIoc(2, 0x02, 8), b) >= 0) {
+            d.vendor = (int)Marshal.ReadInt16(b, 2) & 0xFFFF;
+            d.product = (int)Marshal.ReadInt16(b, 4) & 0xFFFF;
+        }
+        NativeMemory.Fill(b, 0, 128);
+        if (this.fIoctl(fd, PlatformGamepadBackend.EvdevIoc(2, 0x06, 64), b) >= 0) {
+            string? nm = Marshal.PtrToStringUtf8(b);
+            d.name = nm != null ? nm : "";
+        }
+        d.layout = GamepadLayout.FromVendor(d.vendor, d.product);
+        if (d.layout == GamepadLayout.Generic) { d.layout = GamepadLayout.FromName(d.name); }
+        if (d.vendor == 0x28DE && d.product == 0x11FF && Environment.GetEnvironmentVariable("SteamDeck") == "1") {
+            d.layout = GamepadLayout.SteamDeck;
+        }
+        d.positionalNW = (d.layout == GamepadLayout.PlayStation || d.layout == GamepadLayout.Switch);
+        int[] want = new int[] { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x09, 0x0A, 0x10, 0x11 };
+        for (int k = 0; k < want.Length; k = k + 1) {
+            int a = want[k];
+            if (!d.absPresent[a]) { continue; }
+            NativeMemory.Fill(b, 0, 128);
+            if (this.fIoctl(fd, PlatformGamepadBackend.EvdevIoc(2, 0x40 + a, 24), b) >= 0) {
+                d.absMin[a] = Marshal.ReadInt32(b, 4);
+                d.absMax[a] = Marshal.ReadInt32(b, 8);
+                d.SetAbs(a, Marshal.ReadInt32(b, 0));
+            }
+        }
+        return d;
+    }
+
+    private bool DrainEvdev(EvdevSlotDevice d) {
+        for (int guard = 0; guard < 16; guard = guard + 1) {
+            long n = this.fRead(d.fd, this.evbuf, 24 * 64);
+            if (n < 0) {
+                if (this.fErrno != null) {
+                    int err = Marshal.ReadInt32(this.fErrno());
+                    return err == 11 || err == 4;
+                }
+                return this.fIoctl(d.fd, PlatformGamepadBackend.EvdevIoc(2, 0x02, 8), this.scratch) >= 0;
+            }
+            if (n == 0) { return false; }
+            int cnt = (int)(n / 24);
+            for (int i = 0; i < cnt; i = i + 1) {
+                int o = i * 24;
+                int type = (int)Marshal.ReadInt16(this.evbuf, o + 16) & 0xFFFF;
+                int code = (int)Marshal.ReadInt16(this.evbuf, o + 18) & 0xFFFF;
+                int val = Marshal.ReadInt32(this.evbuf, o + 20);
+                if (type == 1) { d.SetKey(code, val != 0); }
+                else if (type == 3) { d.SetAbs(code, val); }
+            }
+            if (cnt < 64) { return true; }
+        }
+        return true;
+    }
+
+    private void ListLinuxControllers(List<GamepadInfo> list) {
+        if (!this.EnsureLinux()) { return; }
+        this.ScanLinuxIfDue();
+        for (int i = 0; i < PlatformGamepadBackend.MaxSlots; i = i + 1) {
+            EvdevSlotDevice d = this.slotDev[i];
+            if (d != null) {
+                GamepadInfo info = new GamepadInfo(i, d.name.Length > 0 ? d.name : d.path, true, d.layout);
+                info.VendorId = d.vendor;
+                info.ProductId = d.product;
+                list.Add(info);
+            }
+        }
+    }
+
+    private void PollLinuxState(int index, GamepadState st) {
+        if (!this.EnsureLinux() || index < 0 || index >= PlatformGamepadBackend.MaxSlots) { return; }
+        this.ScanLinuxIfDue();
+        EvdevSlotDevice d = this.slotDev[index];
+        if (d == null) { return; }
+        if (!this.DrainEvdev(d)) {
+            this.fClose(d.fd);
+            this.slotDev[index] = null;
+            return;
+        }
+        st.Connected = true;
+        st.Name = d.name;
+        st.Layout = d.layout;
+        int btns = d.buttons;
+        if (d.hatX < 0) { btns = btns | GamepadButton.DPadLeft; }
+        else if (d.hatX > 0) { btns = btns | GamepadButton.DPadRight; }
+        if (d.hatY < 0) { btns = btns | GamepadButton.DPadUp; }
+        else if (d.hatY > 0) { btns = btns | GamepadButton.DPadDown; }
+        st.LeftTrigger = d.lt;
+        st.RightTrigger = d.rt;
+        if (st.LeftTrigger > 0.5) { btns = btns | GamepadButton.LeftTriggerDigital; }
+        if (st.RightTrigger > 0.5) { btns = btns | GamepadButton.RightTriggerDigital; }
+        st.Buttons = btns;
+        st.LeftStickX = GamepadState.ApplyDeadzone(d.lx, this.Deadzone);
+        st.LeftStickY = GamepadState.ApplyDeadzone(d.ly, this.Deadzone);
+        st.RightStickX = GamepadState.ApplyDeadzone(d.rx, this.Deadzone);
+        st.RightStickY = GamepadState.ApplyDeadzone(d.ry, this.Deadzone);
+    }
+
+    private bool RumbleLinux(int index, double leftMotor, double rightMotor) {
+        if (!this.EnsureLinux() || index < 0 || index >= PlatformGamepadBackend.MaxSlots) { return false; }
+        EvdevSlotDevice d = this.slotDev[index];
+        if (d == null || !d.canRumble) { return false; }
+        double l = leftMotor < 0.0 ? 0.0 : (leftMotor > 1.0 ? 1.0 : leftMotor);
+        double r = rightMotor < 0.0 ? 0.0 : (rightMotor > 1.0 ? 1.0 : rightMotor);
+        int strongMag = (int)(l * 65535.0);
+        int weakMag = (int)(r * 65535.0);
+        if (strongMag == 0 && weakMag == 0) {
+            if (d.ffId >= 0) {
+                NativeMemory.Fill(this.evbuf, 0, 24);
+                Marshal.WriteInt16(this.evbuf, 16, (short)0x15);
+                Marshal.WriteInt16(this.evbuf, 18, (short)d.ffId);
+                Marshal.WriteInt32(this.evbuf, 20, 0);
+                this.fWrite(d.fd, this.evbuf, 24);
+            }
+            return true;
+        }
+        NativeMemory.Fill(this.scratch, 0, 48);
+        Marshal.WriteInt16(this.scratch, 0, (short)0x50);
+        Marshal.WriteInt16(this.scratch, 2, (short)d.ffId);
+        Marshal.WriteInt16(this.scratch, 10, (short)(int)0xFFFF);
+        Marshal.WriteInt16(this.scratch, 16, (short)strongMag);
+        Marshal.WriteInt16(this.scratch, 18, (short)weakMag);
+        if (this.fIoctl(d.fd, PlatformGamepadBackend.EvdevIoc(1, 0x80, 48), this.scratch) < 0) {
+            d.canRumble = false;
+            return false;
+        }
+        d.ffId = (int)Marshal.ReadInt16(this.scratch, 2);
+        NativeMemory.Fill(this.evbuf, 0, 24);
+        Marshal.WriteInt16(this.evbuf, 16, (short)0x15);
+        Marshal.WriteInt16(this.evbuf, 18, (short)d.ffId);
+        Marshal.WriteInt32(this.evbuf, 20, 1);
+        return this.fWrite(d.fd, this.evbuf, 24) == 24;
+    }
+
+    private void DisposeLinux() {
+        if (this.slotDev != null) {
+            for (int i = 0; i < PlatformGamepadBackend.MaxSlots; i = i + 1) {
+                if (this.slotDev[i] != null) {
+                    this.fClose(this.slotDev[i].fd);
+                    this.slotDev[i] = null;
+                }
+            }
+        }
+        if (this.evbuf != 0) { NativeMemory.Free(this.evbuf); this.evbuf = 0; }
+        if (this.scratch != 0) { NativeMemory.Free(this.scratch); this.scratch = 0; }
+    }
+#endif
+}

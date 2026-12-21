@@ -1,9 +1,11 @@
 namespace Zan.Gamepad;
 
-// 单个手柄当前快照状态（支持死区归一化）。
+// 单个手柄当前快照状态（支持死区归一化与布局感知）。
 public class GamepadState {
     public int Index = 0;
     public bool Connected = false;
+    public int Layout = 0;
+    public string Name = "";
     public int Buttons = 0;
     public double LeftStickX = 0.0;
     public double LeftStickY = 0.0;

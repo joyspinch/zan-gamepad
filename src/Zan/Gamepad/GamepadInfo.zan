@@ -1,14 +1,20 @@
 namespace Zan.Gamepad;
 
-// 手柄设备元信息。
+// 手柄设备元信息（含物理按键布局自动识别）。
 public class GamepadInfo {
     public int Index;
     public string Name;
     public bool Connected;
+    public int Layout;
+    public int VendorId;
+    public int ProductId;
 
-    public GamepadInfo(int index, string name, bool connected = true) {
+    public GamepadInfo(int index, string name, bool connected = true, int layout = 0) {
         this.Index = index;
         this.Name = name != null ? name : "";
         this.Connected = connected;
+        this.Layout = layout != 0 ? layout : GamepadLayout.FromName(this.Name);
+        this.VendorId = 0;
+        this.ProductId = 0;
     }
 }

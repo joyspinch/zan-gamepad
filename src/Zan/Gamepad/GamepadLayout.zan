@@ -1,0 +1,39 @@
+using System;
+
+namespace Zan.Gamepad;
+
+// 控制器物理布局枚举与 USB Vendor/名称自动识别（下沉自 game/common/input）。
+public class GamepadLayout {
+    public const int Generic = 0;
+    public const int Xbox = 1;
+    public const int PlayStation = 2;
+    public const int Switch = 3;
+    public const int SteamDeck = 4;
+
+    public static int FromVendor(int vendorId, int productId) {
+        if (vendorId == 0x054C) { return GamepadLayout.PlayStation; } // Sony
+        if (vendorId == 0x057E) { return GamepadLayout.Switch; }      // Nintendo
+        if (vendorId == 0x045E) { return GamepadLayout.Xbox; }        // Microsoft
+        if (vendorId == 0x28DE) {
+            if (productId == 0x1205) { return GamepadLayout.SteamDeck; }
+            return GamepadLayout.Xbox;
+        }
+        return GamepadLayout.Generic;
+    }
+
+    public static int FromName(string name) {
+        if (name == null || name.Length == 0) { return GamepadLayout.Generic; }
+        string s = name.ToLower();
+        if (s.IndexOf("steam deck") >= 0) { return GamepadLayout.SteamDeck; }
+        if (s.IndexOf("dualsense") >= 0 || s.IndexOf("dualshock") >= 0 || s.IndexOf("ps4") >= 0 || s.IndexOf("ps5") >= 0 || s.IndexOf("playstation") >= 0 || s.IndexOf("sony") >= 0) {
+            return GamepadLayout.PlayStation;
+        }
+        if (s.IndexOf("switch") >= 0 || s.IndexOf("joy-con") >= 0 || s.IndexOf("nintendo") >= 0 || s.IndexOf("pro controller") >= 0) {
+            return GamepadLayout.Switch;
+        }
+        if (s.IndexOf("xbox") >= 0 || s.IndexOf("xinput") >= 0 || s.IndexOf("x-box") >= 0) {
+            return GamepadLayout.Xbox;
+        }
+        return GamepadLayout.Generic;
+    }
+}

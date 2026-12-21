@@ -1,0 +1,109 @@
+using System;
+
+namespace Zan.Gamepad;
+
+// 手柄按键提示文字、图集键与官方配色（下沉自 game/common/input/Glyph，按 GamepadLayout 自动适配 Xbox/PS/Switch/SteamDeck）。
+public class GamepadGlyph {
+    public static string Label(int layout, int buttonMask) {
+        if (layout == GamepadLayout.PlayStation) {
+            if (buttonMask == GamepadButton.South) { return "×"; }
+            if (buttonMask == GamepadButton.East) { return "○"; }
+            if (buttonMask == GamepadButton.West) { return "□"; }
+            if (buttonMask == GamepadButton.North) { return "△"; }
+            if (buttonMask == GamepadButton.LeftShoulder) { return "L1"; }
+            if (buttonMask == GamepadButton.RightShoulder) { return "R1"; }
+            if (buttonMask == GamepadButton.LeftTriggerDigital) { return "L2"; }
+            if (buttonMask == GamepadButton.RightTriggerDigital) { return "R2"; }
+            if (buttonMask == GamepadButton.Back) { return "Create"; }
+            if (buttonMask == GamepadButton.Start) { return "Options"; }
+            if (buttonMask == GamepadButton.LeftThumb) { return "L3"; }
+            if (buttonMask == GamepadButton.RightThumb) { return "R3"; }
+            if (buttonMask == GamepadButton.Guide) { return "PS"; }
+        } else if (layout == GamepadLayout.Switch) {
+            if (buttonMask == GamepadButton.South) { return "B"; }
+            if (buttonMask == GamepadButton.East) { return "A"; }
+            if (buttonMask == GamepadButton.West) { return "Y"; }
+            if (buttonMask == GamepadButton.North) { return "X"; }
+            if (buttonMask == GamepadButton.LeftShoulder) { return "L"; }
+            if (buttonMask == GamepadButton.RightShoulder) { return "R"; }
+            if (buttonMask == GamepadButton.LeftTriggerDigital) { return "ZL"; }
+            if (buttonMask == GamepadButton.RightTriggerDigital) { return "ZR"; }
+            if (buttonMask == GamepadButton.Back) { return "−"; }
+            if (buttonMask == GamepadButton.Start) { return "+"; }
+            if (buttonMask == GamepadButton.LeftThumb) { return "LS"; }
+            if (buttonMask == GamepadButton.RightThumb) { return "RS"; }
+            if (buttonMask == GamepadButton.Guide) { return "Home"; }
+        } else if (layout == GamepadLayout.SteamDeck) {
+            if (buttonMask == GamepadButton.LeftShoulder) { return "L1"; }
+            if (buttonMask == GamepadButton.RightShoulder) { return "R1"; }
+            if (buttonMask == GamepadButton.LeftTriggerDigital) { return "L2"; }
+            if (buttonMask == GamepadButton.RightTriggerDigital) { return "R2"; }
+            if (buttonMask == GamepadButton.LeftThumb) { return "L3"; }
+            if (buttonMask == GamepadButton.RightThumb) { return "R3"; }
+            if (buttonMask == GamepadButton.Guide) { return "Steam"; }
+        }
+        if (buttonMask == GamepadButton.South) { return "A"; }
+        if (buttonMask == GamepadButton.East) { return "B"; }
+        if (buttonMask == GamepadButton.West) { return "X"; }
+        if (buttonMask == GamepadButton.North) { return "Y"; }
+        if (buttonMask == GamepadButton.LeftShoulder) { return "LB"; }
+        if (buttonMask == GamepadButton.RightShoulder) { return "RB"; }
+        if (buttonMask == GamepadButton.LeftTriggerDigital) { return "LT"; }
+        if (buttonMask == GamepadButton.RightTriggerDigital) { return "RT"; }
+        if (buttonMask == GamepadButton.Back) { return "View"; }
+        if (buttonMask == GamepadButton.Start) { return "Menu"; }
+        if (buttonMask == GamepadButton.LeftThumb) { return "LS"; }
+        if (buttonMask == GamepadButton.RightThumb) { return "RS"; }
+        if (buttonMask == GamepadButton.DPadUp) { return "↑"; }
+        if (buttonMask == GamepadButton.DPadDown) { return "↓"; }
+        if (buttonMask == GamepadButton.DPadLeft) { return "←"; }
+        if (buttonMask == GamepadButton.DPadRight) { return "→"; }
+        if (buttonMask == GamepadButton.Guide) { return "Xbox"; }
+        return "?";
+    }
+
+    public static string Ascii(int layout, int buttonMask) {
+        if (layout == GamepadLayout.PlayStation) {
+            if (buttonMask == GamepadButton.South) { return "Cross"; }
+            if (buttonMask == GamepadButton.East) { return "Circle"; }
+            if (buttonMask == GamepadButton.West) { return "Square"; }
+            if (buttonMask == GamepadButton.North) { return "Triangle"; }
+        }
+        if (buttonMask == GamepadButton.DPadUp) { return "Up"; }
+        if (buttonMask == GamepadButton.DPadDown) { return "Down"; }
+        if (buttonMask == GamepadButton.DPadLeft) { return "Left"; }
+        if (buttonMask == GamepadButton.DPadRight) { return "Right"; }
+        if (layout == GamepadLayout.Switch && buttonMask == GamepadButton.Back) { return "-"; }
+        return GamepadGlyph.Label(layout, buttonMask);
+    }
+
+    public static string Key(int layout, int buttonMask) {
+        string pre = "xb_";
+        if (layout == GamepadLayout.PlayStation) { pre = "ps_"; }
+        else if (layout == GamepadLayout.Switch) { pre = "ns_"; }
+        else if (layout == GamepadLayout.SteamDeck) { pre = "sd_"; }
+        return pre + GamepadButton.NameOf(buttonMask);
+    }
+
+    public static int Color(int layout, int buttonMask) {
+        if (layout == GamepadLayout.PlayStation) {
+            if (buttonMask == GamepadButton.South) { return unchecked((int)0xFF6E8FD8); }
+            if (buttonMask == GamepadButton.East) { return unchecked((int)0xFFE0606A); }
+            if (buttonMask == GamepadButton.West) { return unchecked((int)0xFFD58CC8); }
+            if (buttonMask == GamepadButton.North) { return unchecked((int)0xFF3FBFA0); }
+            return unchecked((int)0xFF3A3F4A);
+        }
+        if (layout == GamepadLayout.Xbox || layout == GamepadLayout.Generic) {
+            if (buttonMask == GamepadButton.South) { return unchecked((int)0xFF5DB33C); }
+            if (buttonMask == GamepadButton.East) { return unchecked((int)0xFFD8403A); }
+            if (buttonMask == GamepadButton.West) { return unchecked((int)0xFF3C7FD8); }
+            if (buttonMask == GamepadButton.North) { return unchecked((int)0xFFE8B42A); }
+            return unchecked((int)0xFF3A3F4A);
+        }
+        return unchecked((int)0xFF4A4A52);
+    }
+
+    public static string Hint(int layout, int buttonMask, string actionText) {
+        return GamepadGlyph.Label(layout, buttonMask) + " " + (actionText != null ? actionText : "");
+    }
+}
