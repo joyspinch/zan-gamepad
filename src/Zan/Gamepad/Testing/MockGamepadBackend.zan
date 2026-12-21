@@ -30,7 +30,7 @@ public class MockGamepadBackend : IGamepadBackend {
     public List<GamepadInfo> ListControllers() {
         List<GamepadInfo> list = new List<GamepadInfo>();
         lock (this.sync) {
-            foreach (int idx in this.states.Keys) {
+            foreach (int idx in this.states) {
                 GamepadState s = this.states[idx];
                 if (s.Connected) {
                     list.Add(new GamepadInfo(idx, "Mock Pad #" + idx.ToString(), true));
