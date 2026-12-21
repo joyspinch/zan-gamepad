@@ -146,7 +146,12 @@ public partial class PlatformGamepadBackend {
 
     private static string Hex4(int v) {
         string h = "0123456789abcdef";
-        return h.Substring((v >> 12) & 15, 1) + h.Substring((v >> 8) & 15, 1) + h.Substring((v >> 4) & 15, 1) + h.Substring(v & 15, 1);
+        StringBuilder sb = new StringBuilder(4);
+        sb.Append(h, (v >> 12) & 15, 1);
+        sb.Append(h, (v >> 8) & 15, 1);
+        sb.Append(h, (v >> 4) & 15, 1);
+        sb.Append(h, v & 15, 1);
+        return sb.ToString();
     }
 
     private bool IsIgnoredDevice(int vendor, int product) {
