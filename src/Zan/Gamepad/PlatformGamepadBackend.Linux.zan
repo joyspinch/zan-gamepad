@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 
 namespace Zan.Gamepad;
 
+#if LINUX && !ANDROID && !OHOS
 internal delegate int EvdevOpenFn(string path, int flags);
 internal delegate int EvdevCloseFn(int fd);
 internal delegate long EvdevReadFn(int fd, nint buf, long n);
@@ -74,6 +75,7 @@ internal class EvdevSlotDevice {
         else if (code == 0x11) { this.hatY = v < 0 ? -1 : (v > 0 ? 1 : 0); }
     }
 }
+#endif
 
 public partial class PlatformGamepadBackend {
     // Linux / SteamOS evdev 纯函数工具（全平台暴露供单元测试直接校验 ioctl 与归一化契约）。
