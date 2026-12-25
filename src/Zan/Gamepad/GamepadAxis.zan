@@ -1,0 +1,12 @@
+namespace Zan.Gamepad;
+
+// 模拟轴槽位常量（摇杆范围 -1..1，+X 向右、+Y 向下与屏幕坐标一致；扳机范围 0..1）。
+public class GamepadAxis {
+    public const int LX = 0;
+    public const int LY = 1;
+    public const int RX = 2;
+    public const int RY = 3;
+    public const int LT = 4;
+    public const int RT = 5;
+    public const int Count = 6;
+}
