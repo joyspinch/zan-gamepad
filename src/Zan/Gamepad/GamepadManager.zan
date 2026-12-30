@@ -9,8 +9,8 @@ namespace Zan.Gamepad;
 public class GamepadManager : IDisposable {
     public const int MaxSlots = 4;
 
-    private PlatformGamepadBackend native;
-    private VirtualGamepad virtualPad;
+    private PlatformGamepadBackend? native;
+    private VirtualGamepad? virtualPad;
     private bool nullMode;
 
     private GamepadState[] current;
@@ -38,7 +38,7 @@ public class GamepadManager : IDisposable {
     public double RepeatDelay = 0.40;
     public double RepeatRate = 0.08;
 
-    public GamepadManager(VirtualGamepad virtualOverride = null, bool disableNative = false) {
+    public GamepadManager(VirtualGamepad? virtualOverride = null, bool disableNative = false) {
         this.virtualPad = virtualOverride;
         this.nullMode = disableNative && virtualOverride == null;
         this.native = (virtualOverride == null && !this.nullMode) ? new PlatformGamepadBackend() : null;
@@ -69,7 +69,7 @@ public class GamepadManager : IDisposable {
         get {
             if (this.virtualPad != null) { return "Virtual.Gamepad"; }
             if (this.nullMode || this.native == null) { return "None.Gamepad"; }
-            return this.native.BackendName();
+            return this.native!.BackendName();
         }
     }
 
@@ -93,22 +93,22 @@ public class GamepadManager : IDisposable {
     }
 
     public List<GamepadInfo> ListControllers() {
-        if (this.virtualPad != null) { return this.virtualPad.ListControllers(); }
-        if (this.native != null) { return this.native.ListControllers(); }
+        if (this.virtualPad != null) { return this.virtualPad!.ListControllers(); }
+        if (this.native != null) { return this.native!.ListControllers(); }
         return new List<GamepadInfo>();
     }
 
     private GamepadState PollSlotRaw(int index) {
-        if (this.virtualPad != null) { return this.virtualPad.PollState(index); }
-        if (this.native != null) { return this.native.PollState(index); }
+        if (this.virtualPad != null) { return this.virtualPad!.PollState(index); }
+        if (this.native != null) { return this.native!.PollState(index); }
         GamepadState empty = new GamepadState();
         empty.Index = index;
         return empty;
     }
 
     private bool SetSlotVibrationRaw(int index, double leftMotor, double rightMotor) {
-        if (this.virtualPad != null) { return this.virtualPad.SetVibration(index, leftMotor, rightMotor); }
-        if (this.native != null) { return this.native.SetVibration(index, leftMotor, rightMotor); }
+        if (this.virtualPad != null) { return this.virtualPad!.SetVibration(index, leftMotor, rightMotor); }
+        if (this.native != null) { return this.native!.SetVibration(index, leftMotor, rightMotor); }
         return false;
     }
 
@@ -354,7 +354,7 @@ public class GamepadManager : IDisposable {
     public void Dispose() {
         this.StopRumble();
         if (this.native != null) {
-            this.native.Dispose();
+            this.native!.Dispose();
             this.native = null;
         }
     }

@@ -23,7 +23,7 @@ public class FocusNav {
     private List<double> ph = new List<double>();
     private List<string> pkeys = new List<string>();
 
-    private string focusKey = null;
+    private string? focusKey = null;
     private int pendingFocus = -1;
     private int moveDir = -1;
     private bool confirm = false;
@@ -128,7 +128,7 @@ public class FocusNav {
         return this.Item(null, x, y, w, h);
     }
 
-    public int Item(string key, double x, double y, double w, double h) {
+    public int Item(string? key, double x, double y, double w, double h) {
         int id = this.rx.Count;
         this.rx.Add(x); this.ry.Add(y); this.rw.Add(w); this.rh.Add(h);
         this.keys.Add(key == null ? ("#" + Convert.ToString(id)) : key);
