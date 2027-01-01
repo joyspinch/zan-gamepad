@@ -1,0 +1,93 @@
+#if ANDROID
+using System;
+using System.Collections.Generic;
+
+namespace Zan.Gamepad;
+
+// Android 物理手柄列表桥接（dev.zan.app.ZanMobileExtras.listGamepads）。
+public partial class PlatformGamepadBackend {
+    private void ListAndroidControllers(List<GamepadInfo> list) {
+        string rows = PlatformGamepadBackend.QueryAndroidGamepads();
+        if (rows.Length == 0) { return; }
+        List<string> lines = rows.Split("\n");
+        int slot = 0;
+        for (int i = 0; i < lines.Count; i = i + 1) {
+            string line = lines[i].Trim();
+            if (line.Length == 0) { continue; }
+            List<string> cols = line.Split("\t");
+            if (cols.Count < 2) { continue; }
+            string name = cols[1];
+            int layout = GamepadLayout.FromName(name);
+            list.Add(new GamepadInfo(slot, name, true, layout));
+            slot = slot + 1;
+        }
+    }
+
+    private static string QueryAndroidGamepads() {
+        nint selfLib = Interop.Load("libmain.so");
+        if (selfLib == (nint)0) { return ""; }
+        nint fnCurApp = Interop.Symbol(selfLib, "zan_android_current_app");
+        if (fnCurApp == (nint)0) { return ""; }
+        nint app = NativeMemory.InvokeWithCC<nint>("c", fnCurApp);
+        if (app == (nint)0) { return ""; }
+        nint act = Marshal.ReadIntPtr(app, 24);
+        if (act == (nint)0) { return ""; }
+        nint jvm = Marshal.ReadIntPtr(act, 8);
+        nint activity = Marshal.ReadIntPtr(act, 24);
+        if (jvm == (nint)0 || activity == (nint)0) { return ""; }
+        nint scratch = NativeMemory.Alloc(96);
+        if (scratch == (nint)0) { return ""; }
+        try {
+            nint vt = Marshal.ReadIntPtr(jvm, 0);
+            nint fnGetEnv = Marshal.ReadIntPtr(vt, 48);
+            Marshal.WriteIntPtr(scratch, 0, (nint)0);
+            int rc = NativeMemory.InvokeWithCC<int>("c", fnGetEnv, jvm, scratch, 65542);
+            if (rc == -2) {
+                nint fnAttach = Marshal.ReadIntPtr(vt, 32);
+                rc = NativeMemory.InvokeWithCC<int>("c", fnAttach, jvm, scratch, (nint)0);
+            }
+            nint env = rc == 0 ? Marshal.ReadIntPtr(scratch, 0) : (nint)0;
+            if (env == (nint)0) { return ""; }
+            nint evt = Marshal.ReadIntPtr(env, 0);
+            if (NativeMemory.InvokeWithCC<int>("c", Marshal.ReadIntPtr(evt, 19 * 8), env, 16) != 0) { return ""; }
+            try {
+                nint actCls = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 31 * 8), env, activity);
+                nint pGetCl = Marshal.StringToHGlobalUtf8("getClassLoader");
+                nint pGetClSig = Marshal.StringToHGlobalUtf8("()Ljava/lang/ClassLoader;");
+                nint mGetCl = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 33 * 8), env, actCls, pGetCl, pGetClSig);
+                Marshal.FreeHGlobal(pGetCl); Marshal.FreeHGlobal(pGetClSig);
+                if (mGetCl == (nint)0) { return ""; }
+                nint loader = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 36 * 8), env, activity, mGetCl, scratch);
+                if (loader == (nint)0) { return ""; }
+                nint loaderCls = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 31 * 8), env, loader);
+                nint pLoad = Marshal.StringToHGlobalUtf8("loadClass");
+                nint pLoadSig = Marshal.StringToHGlobalUtf8("(Ljava/lang/String;)Ljava/lang/Class;");
+                nint mLoad = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 33 * 8), env, loaderCls, pLoad, pLoadSig);
+                Marshal.FreeHGlobal(pLoad); Marshal.FreeHGlobal(pLoadSig);
+                nint pCls = Marshal.StringToHGlobalUtf8("dev.zan.app.ZanMobileExtras");
+                nint jCls = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 167 * 8), env, pCls);
+                Marshal.FreeHGlobal(pCls);
+                if (mLoad == (nint)0 || jCls == (nint)0) { return ""; }
+                Marshal.WriteIntPtr(scratch, 16, jCls);
+                nint exCls = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 36 * 8), env, loader, mLoad, scratch + (nint)16);
+                if (exCls == (nint)0) { return ""; }
+                nint pFn = Marshal.StringToHGlobalUtf8("listGamepads");
+                nint pSig = Marshal.StringToHGlobalUtf8("()Ljava/lang/String;");
+                nint mid = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 113 * 8), env, exCls, pFn, pSig);
+                Marshal.FreeHGlobal(pFn); Marshal.FreeHGlobal(pSig);
+                if (mid == (nint)0) { return ""; }
+                nint jstr = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 116 * 8), env, exCls, mid, scratch);
+                if (jstr == (nint)0) { return ""; }
+                nint utf = NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 169 * 8), env, jstr, (nint)0);
+                if (utf == (nint)0) { return ""; }
+                try { return Marshal.PtrToStringUtf8(utf) ?? ""; }
+                finally { NativeMemory.InvokeWithCC<int>("c", Marshal.ReadIntPtr(evt, 170 * 8), env, jstr, utf); }
+            } finally {
+                NativeMemory.InvokeWithCC<nint>("c", Marshal.ReadIntPtr(evt, 20 * 8), env, (nint)0);
+            }
+        } finally {
+            NativeMemory.Free(scratch);
+        }
+    }
+}
+#endif
