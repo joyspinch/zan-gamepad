@@ -10,6 +10,11 @@ internal class GamepadObjC {
     [DllImport("objc", EntryPoint = "objc_msgSend")] public static extern nint MsgP(nint self, nint sel);
     [DllImport("objc", EntryPoint = "objc_msgSend")] public static extern nint MsgPI(nint self, nint sel, long idx);
     [DllImport("objc", EntryPoint = "objc_msgSend")] public static extern nint MsgPP(nint self, nint sel, nint arg);
+    [DllImport("objc", EntryPoint = "objc_msgSend")] public static extern nint MsgPPF(nint self, nint sel, nint arg, float val);
+    [DllImport("objc", EntryPoint = "objc_msgSend")] public static extern nint MsgPPP(nint self, nint sel, nint a1, nint a2);
+    [DllImport("objc", EntryPoint = "objc_msgSend")] public static extern nint MsgPPPP(nint self, nint sel, nint a1, nint a2, nint a3);
+    [DllImport("objc", EntryPoint = "objc_msgSend")] public static extern nint MsgPPDD(nint self, nint sel, nint a1, nint a2, double d1, double d2);
+    [DllImport("objc", EntryPoint = "objc_msgSend")] public static extern int MsgBDP(nint self, nint sel, double d1, nint a1);
     [DllImport("objc", EntryPoint = "objc_msgSend")] public static extern long MsgL(nint self, nint sel);
     [DllImport("objc", EntryPoint = "objc_msgSend")] public static extern float MsgF(nint self, nint sel);
     [DllImport("objc", EntryPoint = "objc_autoreleasePoolPush")] public static extern nint PoolPush();
@@ -290,12 +295,90 @@ public partial class PlatformGamepadBackend : IDisposable {
         Marshal.WriteInt16(this.winBuf + 2, (short)(int)(r * 65535.0));
         int rc = NativeMemory.InvokeWithCC<int>("c", this.fnXInputSet, index, this.winBuf);
         return rc == 0;
+#elif MACOS || IOS
+        return this.RumbleApple(index, leftMotor, rightMotor);
 #elif LINUX && !ANDROID && !OHOS
         return this.RumbleLinux(index, leftMotor, rightMotor);
 #else
         return false;
 #endif
     }
+
+#if MACOS || IOS
+    private bool RumbleApple(int index, double leftMotor, double rightMotor) {
+        if (index < 0 || !this.EnsureMac()) { return false; }
+        nint gc = Interop.Load("/System/Library/Frameworks/GameController.framework/GameController");
+        nint ch = Interop.Load("/System/Library/Frameworks/CoreHaptics.framework/CoreHaptics");
+        if (gc == (nint)0 || ch == (nint)0) { return false; }
+        nint symLocality = Interop.Symbol(gc, "GCHapticsLocalityDefault");
+        nint symEvtCont = Interop.Symbol(ch, "CHHapticEventTypeHapticContinuous");
+        nint symParamInt = Interop.Symbol(ch, "CHHapticEventParameterIDHapticIntensity");
+        if (symLocality == (nint)0 || symEvtCont == (nint)0 || symParamInt == (nint)0) { return false; }
+        nint nsLocality = Marshal.ReadIntPtr(symLocality);
+        nint nsEvtCont = Marshal.ReadIntPtr(symEvtCont);
+        nint nsParamInt = Marshal.ReadIntPtr(symParamInt);
+        if (nsLocality == (nint)0 || nsEvtCont == (nint)0 || nsParamInt == (nint)0) { return false; }
+
+        nint pool = GamepadObjC.PoolPush();
+        try {
+            nint arr = GamepadObjC.MsgP(this.clsController, this.sControllers);
+            long count = arr == (nint)0 ? 0L : GamepadObjC.MsgL(arr, this.sCount);
+            nint targetCtrl = (nint)0;
+            int matchSlot = 0;
+            for (long i = 0L; i < count; i = i + 1L) {
+                nint ctrl = GamepadObjC.MsgPI(arr, this.sObjectAtIndex, i);
+                if (ctrl == (nint)0 || GamepadObjC.MsgP(ctrl, this.sExtended) == (nint)0) { continue; }
+                if (matchSlot == index) { targetCtrl = ctrl; break; }
+                matchSlot = matchSlot + 1;
+            }
+            if (targetCtrl == (nint)0) { return false; }
+            nint selHaptics = GamepadObjC.Sel("haptics");
+            if (!this.MacResponds(targetCtrl, selHaptics)) { return false; }
+            nint haptics = GamepadObjC.MsgP(targetCtrl, selHaptics);
+            if (haptics == (nint)0) { return false; }
+            nint engine = GamepadObjC.MsgPP(haptics, GamepadObjC.Sel("createEngineWithLocality:"), nsLocality);
+            if (engine == (nint)0) { return false; }
+            double intensity = leftMotor > rightMotor ? leftMotor : rightMotor;
+            if (intensity < 0.0) { intensity = 0.0; }
+            if (intensity > 1.0) { intensity = 1.0; }
+            if (intensity <= 0.001) {
+                GamepadObjC.MsgPP(engine, GamepadObjC.Sel("stopWithCompletionHandler:"), (nint)0);
+                return true;
+            }
+            nint clsParam = GamepadObjC.GetClass("CHHapticEventParameter");
+            nint clsEvent = GamepadObjC.GetClass("CHHapticEvent");
+            nint clsPat = GamepadObjC.GetClass("CHHapticPattern");
+            nint clsArr = GamepadObjC.GetClass("NSArray");
+            if (clsParam == (nint)0 || clsEvent == (nint)0 || clsPat == (nint)0 || clsArr == (nint)0) { return false; }
+            nint selAlloc = GamepadObjC.Sel("alloc");
+            nint selArrWithObj = GamepadObjC.Sel("arrayWithObject:");
+            nint paramObj = GamepadObjC.MsgPPF(GamepadObjC.MsgP(clsParam, selAlloc), GamepadObjC.Sel("initWithParameterID:value:"), nsParamInt, (float)intensity);
+            if (paramObj == (nint)0) { return false; }
+            nint paramArr = GamepadObjC.MsgPP(clsArr, selArrWithObj, paramObj);
+            nint evtObj = GamepadObjC.MsgPPDD(GamepadObjC.MsgP(clsEvent, selAlloc), GamepadObjC.Sel("initWithEventType:parameters:relativeTime:duration:"), nsEvtCont, paramArr, 0.0, 0.5);
+            if (evtObj == (nint)0) { return false; }
+            nint evtArr = GamepadObjC.MsgPP(clsArr, selArrWithObj, evtObj);
+            nint emptyArr = GamepadObjC.MsgP(clsArr, GamepadObjC.Sel("array"));
+            nint errOut = NativeMemory.Alloc(8);
+            if (errOut == (nint)0) { return false; }
+            try {
+                Marshal.WriteIntPtr(errOut, (nint)0);
+                nint pat = GamepadObjC.MsgPPPP(GamepadObjC.MsgP(clsPat, selAlloc), GamepadObjC.Sel("initWithEvents:parameters:error:"), evtArr, emptyArr, errOut);
+                if (pat == (nint)0) { return false; }
+                int started = (int)(GamepadObjC.MsgPP(engine, GamepadObjC.Sel("startAndReturnError:"), errOut) & 0xFF);
+                if (started == 0) { return false; }
+                nint player = GamepadObjC.MsgPPP(engine, GamepadObjC.Sel("createPlayerWithPattern:error:"), pat, errOut);
+                if (player == (nint)0) { return false; }
+                int played = GamepadObjC.MsgBDP(player, GamepadObjC.Sel("startAtTime:error:"), 0.0, errOut) & 0xFF;
+                return played != 0;
+            } finally {
+                NativeMemory.Free(errOut);
+            }
+        } finally {
+            GamepadObjC.PoolPop(pool);
+        }
+    }
+#endif
 
     public void Dispose() {
 #if WINDOWS
